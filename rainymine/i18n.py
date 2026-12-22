@@ -431,6 +431,9 @@ CATALOG.update({
 
 CATALOG.update({
     'Бүх цэс':'All menus', 'Жишээ ажиллуулах':'Run example', 'Хэрэгсэл':'Tools',
+    'Төхөөрөмж шалгах':'Check device', 'Төхөөрөмжийн шалгалт':'Device check',
+    'Өмнөх тайланг солих уу?':'Replace the existing report?',
+    'Түр жишээ ашиглан шалгана. Таны төслийг өөрчлөхгүй.':'Runs a temporary example and leaves your project unchanged.',
     'Шинжилгээ / SRS':'Analysis / SRS', 'Мэргэжлийн хэрэгсэл':'Professional tools',
     'Цооног':'Hole', 'X / Зүүн, м':'X / Easting, m', 'Y / Хойд, м':'Y / Northing, m',
     'Z / Өндөр, м':'Z / Elevation, m', 'Гүн, м':'Depth, m', 'Азимут, °':'Azimuth, °',

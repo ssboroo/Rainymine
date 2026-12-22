@@ -266,6 +266,24 @@ def verify_professional_ui(window):
         assert report.tabs.widget(0).model().rowCount() == 8
         report.close()
         report.deleteLater()
+        from .device_check import desktop_snapshot, run_device_check, save_report
+        from .device_ui import DeviceDialog
+        import json
+        diagnostics = run_device_check(desktop_snapshot(window))
+        assert len(diagnostics["checks"]) == 6
+        assert all(c["status"] == "passed" for c in diagnostics["checks"] if c["key"] != "graphics")
+        if diagnostics["display"]["opengl"].get("renderer") and diagnostics["display"]["opengl"].get("version"):
+            assert diagnostics["checks_passed"]
+        assert not diagnostics["production_approved"]
+        save_report(Path(folder) / "device.json", diagnostics)
+        save_report(Path(folder) / "device.html", diagnostics)
+        assert json.loads((Path(folder) / "device.json").read_text(encoding="utf-8")) == diagnostics
+        dialog = DeviceDialog(window, diagnostics)
+        dialog.show()
+        QApplication.processEvents()
+        assert "38,000 t" in dialog.preview.toPlainText()
+        dialog.close()
+        dialog.deleteLater()
     payload={'kind':'blocks','xyz':np.array([[500000.,5300000.,1400.],[500020.,5300000.,1400.]]),
              'sizes':np.array([[10.,10.,10.],[10.,10.,10.]]),'grade':np.array([1.,2.]),
              'source_index':np.array([100,200],dtype=np.int64),'source_points':2,'matched_before_sampling':2,

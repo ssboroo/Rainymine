@@ -371,7 +371,8 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
                    ('Хайх', 'search', self.focus_search), ('Шилжүүлэх', 'pan', self.pan_view),
                    ('Эргүүлэх', 'rotate', self.rotate_view), ('Томруулах', 'zoom', self.zoom_view),
                    ('Сонгох', 'pick', lambda: self.measure.setChecked(False)), ('Тохиргоо', 'gear', self.settings),
-                   ('Жишээ ажиллуулах', 'play', self.training_example)]
+                   ('Жишээ ажиллуулах', 'play', self.training_example),
+                   ('Төхөөрөмж шалгах', 'device', self.check_device)]
         for title, kind, callback in actions:
             button = RibbonButton()
             button.setText(title)
@@ -442,6 +443,10 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
         self.build_product_ribbon();self.build_render_controls()
         self.build_strata_ribbon()
         self.fit_ribbon_height()
+
+    def check_device(self):
+        from .device_ui import start_check
+        self.guard(lambda: start_check(self))
 
     def training_example(self):
         from .data_tools import History
@@ -703,6 +708,14 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
         self.action(self.panels_menu, '3D төвлөрсөн горим', self.focus_workspace, 'F10')
         guide = QWidget()
         guide_layout = QVBoxLayout(guide)
+        self.action(self.help_menu, 'Төхөөрөмж шалгах', self.check_device)
+        check = QPushButton('Төхөөрөмж шалгах')
+        check.setIcon(icon('device'))
+        check.clicked.connect(self.check_device)
+        guide_layout.addWidget(check)
+        note = QLabel('Түр жишээ ашиглан шалгана. Таны төслийг өөрчлөхгүй.')
+        note.setWordWrap(True)
+        guide_layout.addWidget(note)
         for title, description, callback in (
             ('① Өгөгдөл оруулах', 'Амсар, замнал, сорьцын CSV мэдээллээ импортлоно.', lambda: self.import_data('collars')),
             ('② Загвар тохируулах', 'Блокийн хэмжээ, домэйн, үнэлгээний параметрээ тохируулна.', self.block_dialog),

@@ -31,6 +31,7 @@ PATHS={
 }
 
 PATHS.update({
+    'device':'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10M7 10l3 3 6-6"/>',
  'layers':'<path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/>',
  'section':'<path d="M7 2 3 22h15l4-20zM3 14l19-7M14 1l-3 22"/>',
  'measure':'<path d="m3 18 15-15 4 4-15 15zM8 13l3 3M12 9l3 3M16 5l3 3"/>',
@@ -98,6 +99,7 @@ PATHS['export'] = PATHS['upload']
 TAB_ICONS = ('folder','holes','layers','cube','pit','eye','chart','compass','printer','workflow')
 TAB_COLORS = ('#165586','#146960','#087266','#4853a4','#9a5020','#125779','#664497','#9a5020','#344f70','#066f77')
 COMMAND_ICONS = {
+    'Төхөөрөмж шалгах':'device',
     'Жишээ ажиллуулах':'play',
     'Шинэ':'plus','Нээх':'folder','Хадгалах':'save','Оруулах':'import','Гаргах':'export',
     'Давхарга':'layers','Огтлол':'section','Хэмжих':'measure','Хайх':'search','Шилжүүлэх':'pan',
