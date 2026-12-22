@@ -12,6 +12,16 @@ from rainymine.exchange import xlsx_to_csv, read_stl, write_stl, database_snapsh
 
 
 class ModellingTests(unittest.TestCase):
+    def test_rbf_grid_coincident_contour_contains_only_triangles(self):
+        samples = [dict(xyz=[500000+x, 5300000+y, 1200+z], grade=x/100)
+                   for x, y, z in itertools.product((0, 100), repeat=3)]
+        mesh, meta = implicit_surface(samples, [500000, 5300000, 1200, 500100, 5300100, 1300], .5, 9)
+        self.assertEqual(meta["mesh_report"]["degenerate_faces"], 0)
+        points = np.array(mesh["vertices"])[mesh["faces"]]
+        a, b, c = points.transpose(1, 0, 2)
+        area = np.linalg.norm(np.cross(b-a, c-a), axis=1).sum() / 2
+        self.assertAlmostEqual(area, 10000, places=3)
+
     def test_rbf_symmetric_plane_large_coordinates(self):
         samples=[{'xyz':[500000+x,5300000+y,100+z],'grade':float(x)}
                  for x in (0,10) for y in (0,10) for z in (0,10)]

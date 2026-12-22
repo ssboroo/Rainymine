@@ -50,7 +50,11 @@ def implicit_surface(samples, bounds, cutoff, resolution=31, smoothing=0., neigh
     faces=[]
     for i in range(poly.GetNumberOfCells()):
         if i%1024==0 and cancel and cancel():raise RuntimeError('RBF тооцоо цуцлагдлаа.')
-        face=[int(poly.GetCell(i).GetPointId(j)) for j in range(3)]
+        # Some VTK builds retain lines after cleaning a collapsed triangle,
+        # even with PassLinesOff. Never read a third point from a line.
+        if poly.GetCellType(i) != vtk.VTK_TRIANGLE:continue
+        cell=poly.GetCell(i)
+        face=[int(cell.GetPointId(j)) for j in range(3)]
         if len(set(face))!=3:continue
         a,b,c=[np.asarray(vertices[j]) for j in face]
         if np.linalg.norm(np.cross(b-a,c-a))<=scale**2*1e-14:continue
