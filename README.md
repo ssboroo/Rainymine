@@ -23,6 +23,8 @@ EXE-д Python, Ollama, API key тусад нь хэрэггүй. Үндсэн т
 
 ## Эхний ажлын дараалал
 
+**Геологи → Өрөмдлөгөөс давхарга үүсгэх** командаар литологийн зааг, давхарга ба хагарлаар тусгаарласан блокийн үнэлгээ, хаалттай биет, интерактив огтлол гаргана. Заагийн алдаа, эзлэхүүний зөрүү болон төлөвлөсөн цооногийн огтлолцлыг шалгаж болно. [Монгол заавар ба хяналтын хариу](docs/LINKED_STRATA.mn.md) · [Таван цооногтой төсөл](examples/advanced/strata.rmine) · [Дахин ажиллуулах JSON](examples/advanced/strata-workflow.json)
+
 1. Нээгдэх **ЖИШЭЭ** төслөөр камер, давхарга, огтлолыг туршина. Энэ нь зохиомол өгөгдөл.
 2. **Ctrl+N** → төслийн тохиргоонд CRS, метр, агуулгын нэгжээ шалгана.
 3. Ердийн өгөгдөлд амсар → замнал → сорьц / литологи импортлоно. `dh_*.csv` багцад **Мэргэжлийн хэрэгсэл → DH өгөгдөл → DH CSV багц импорт…** ашиглана.
@@ -55,7 +57,7 @@ EXE-д Python, Ollama, API key тусад нь хэрэггүй. Үндсэн т
 | Өрөмдлөг | CSV mapping, XLSX, Collar/Survey/Assay/Lithology/Structure/Geotech, minimum curvature, QA/QC | [Ашиглах заавар](docs/USER_GUIDE.mn.md) |
 | DH CSV | Long/pivot элемент сонголт, NULL/qualifier, geology join, эх файлын архив, 200 мөрийн хуудаслалт | [DH импорт](docs/DH_IMPORT.mn.md) |
 | 3D / CAD | RTC координат, огтлол, хоёр viewport, picking, string/polygon, TIN, solid CSG, transform gizmo | [Мэргэжлийн урсгал](docs/PROFESSIONAL_WORKFLOWS.mn.md) |
-| Геологийн загвар | Агуулгын RBF, литологийн binary RBF, signed contacts, хавтгай хагарлын тусгаарлалт | Бүрэн stratigraphy / fault restoration биш |
+| Геологийн загвар | Агуулга ба литологийн RBF, signed contacts, өрөмдлөгийн заагаас TIN давхарга, домэйн, биет | [Нэг XY-д нэг өндөртэй заагууд, босоо хавтгай хагарлын бүс](docs/LINKED_STRATA.mn.md) |
 | Нөөцийн тооцоо | NN/IDW/OK/SK, IK, вариограмм, cross-validation, KE/SoR, cutoff/swath | [Инженерийн тайлбар](docs/SRS_V2_ENGINEERING.mn.md) |
 | Уурхай | Туршилтын pit maximum closure, spiral ramp, tunnel solid, ring геометр, хязгаартай stope ба blend MILP | Арилжааны MSO, бүрэн үйлдвэрлэлийн scheduling биш |
 | Нээлттэй солилцоо | OMF 2.0-beta.1 экспорт, GeoPackage vector импорт/экспорт, CSV–CAD metadata ZIP | [Формат солилцоо](docs/OPEN_EXCHANGE.mn.md) |
