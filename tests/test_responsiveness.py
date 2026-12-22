@@ -61,7 +61,14 @@ class ResponsiveMenus(unittest.TestCase):
             if cancel and cancel():raise RuntimeError('Cancelled')
             if progress:progress(1,2)
             return model
-        with patch.object(window,'estimator_params',return_value={'method':'idw'}),patch.object(window,'params',return_value=settings),patch('rainymine.workbench.estimate_model',side_effect=estimate),patch('rainymine.workbench.QMessageBox.information'):
+        # A failed heartbeat must fail CI instead of opening a native message
+        # box that can never be acknowledged on a headless Windows worker.
+        with (patch.object(window,'estimator_params',return_value={'method':'idw'}),
+              patch.object(window,'params',return_value=settings),
+              patch('rainymine.workbench.estimate_model',side_effect=estimate),
+              patch('rainymine.workbench.QMessageBox.information'),
+              patch('rainymine.background.QMessageBox.warning') as warning,
+              patch('rainymine.ui.QMessageBox.critical') as critical):
             window.block_dialog();self.assertEqual(len(window._engineering_tasks),1)
             task=window._engineering_tasks[0];loop=QEventLoop();task.worker.finished.connect(loop.quit)
             def heartbeat():
@@ -69,6 +76,8 @@ class ResponsiveMenus(unittest.TestCase):
                 if cancel:task.cancel.set()
                 release.set()
             QTimer.singleShot(20,heartbeat);QTimer.singleShot(3000,loop.quit);loop.exec();self.app.processEvents()
+            warning.assert_not_called()
+            critical.assert_not_called()
         self.assertEqual(observed,[(True,None)]);self.assertFalse(window._engineering_tasks)
         self.assertEqual(window.project is original,cancel)
         self.assertEqual(len(window.history.undo_items),0 if cancel else 1)

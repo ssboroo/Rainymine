@@ -3,12 +3,30 @@ import numpy as np
 from scipy.interpolate import RBFInterpolator
 from .core import finite
 from .spatial import search_basis
-from .domains import validate_faults,fault_zone
+from .domains import validate_faults
+from scipy.spatial import cKDTree
 from .geometry import mesh_report
 
 
+def unfold(points, origin, fold):
+    """Subtract a prescribed vertical sinusoid. Azimuth is down-profile from north."""
+    local = np.asarray(points, float) - origin
+    if fold is None:
+        return local
+    if not isinstance(fold, dict) or set(fold) != {"amplitude", "wavelength", "azimuth", "phase"}:
+        raise ValueError("Specify fold amplitude, wavelength, azimuth and phase")
+    a, wave, az, phase = (fold[k] for k in ("amplitude", "wavelength", "azimuth", "phase"))
+    finite(a, wave, az, phase)
+    if wave <= 0 or a < 0:
+        raise ValueError("Fold wavelength > 0 and amplitude ≥ 0 required")
+    direction = np.radians(az)
+    distance = local[..., 0] * np.sin(direction) + local[..., 1] * np.cos(direction)
+    local[..., 2] -= a * np.sin(2 * np.pi * distance / wave + np.radians(phase))
+    return local
+
+
 def contact_surface(constraints,bounds,resolution=25,kernel='thin_plate_spline',smoothing=0.,neighbors=32,
-                    ranges=(100,100,100),angles=(90,0,0),faults=(),cancel=None):
+                    ranges=(100,100,100),angles=(90,0,0),faults=(),cancel=None,*,fold=None,support_m=0):
     """Input signed contact constraints x/y/z/value; zero is the contact.
 
     Each fault zone is solved independently. Cells crossing a zone boundary are
@@ -17,7 +35,9 @@ def contact_surface(constraints,bounds,resolution=25,kernel='thin_plate_spline',
     """
     import vtk
     from vtk.util.numpy_support import numpy_to_vtk
-    finite(*bounds,smoothing,*ranges)
+    finite(*bounds,smoothing,*ranges,support_m)
+    if support_m < 0 or len(ranges) != 3 or len(angles) != 3 or type(neighbors) is not int:
+        raise ValueError("Check support distance, orientation, ranges and neighbour count")
     if len(bounds)!=6 or any(bounds[i]>=bounds[i+3] for i in range(3)) or type(resolution) is not int or not 5<=resolution<=60 or min(ranges)<=0 or smoothing<0 or kernel not in ('linear','cubic','thin_plate_spline') or not 4<=neighbors<=128:
         raise ValueError('Contact RBF тохиргоо буруу.')
     if not 4<=len(constraints)<=10000:raise ValueError('4…10000 contact constraints шаардлагатай.')
@@ -26,14 +46,26 @@ def contact_surface(constraints,bounds,resolution=25,kernel='thin_plate_spline',
     if not np.isfinite(xyz).all() or not np.isfinite(values).all() or len(np.unique(xyz,axis=0))!=len(xyz):raise ValueError('Contact finite бус / координат давхардсан.')
     from .fault_network import FaultNetwork
     network=FaultNetwork(faults)
-    zones=network.classify(xyz,cancel).tolist();unique=sorted(set(zones));axes=[np.linspace(bounds[i],bounds[i+3],resolution) for i in range(3)]
+    zones=network.classify(xyz,cancel);unique=np.unique(zones).tolist();axes=[np.linspace(bounds[i],bounds[i+3],resolution) for i in range(3)]
     zz,yy,xx=np.meshgrid(axes[2],axes[1],axes[0],indexing='ij');targets=np.column_stack((xx.ravel(),yy.ravel(),zz.ravel()))
-    target_zones=network.classify(targets,cancel).tolist();vertices=[];faces=[];counts=[]
+    target_zones=network.classify(targets,cancel);vertices=[];faces=[];counts=[]
     for zone in unique:
         if cancel and cancel():raise RuntimeError('Contact modelling cancelled.')
-        select=np.array([z==zone for z in zones]);valid=np.array([z==zone for z in target_zones]);v=values[select]
+        select = zones == zone
+        valid = target_zones == zone
+        v = values[select]
+        if support_m:
+            # Always measure physical distances inside this fault region, before unfolding.
+            tree = cKDTree(xyz[select])
+            active = np.flatnonzero(valid)
+            for start in range(0, len(active), 4096):
+                if cancel and cancel():
+                    raise RuntimeError("Contact modelling cancelled.")
+                ids = active[start:start+4096]
+                valid[ids] = tree.query(targets[ids])[0] <= support_m
         if len(v)<4 or not v.min()<0<v.max():raise ValueError(f'Fault zone {zone}: ≥4 support, positive ба negative signs шаардлагатай.')
-        transform=lambda p:((p-origin)@basis)/np.asarray(ranges)
+        def transform(p):
+            return (unfold(p, origin, fold) @ basis) / np.asarray(ranges)
         interpolator=RBFInterpolator(transform(xyz[select]),v,kernel=kernel,degree=0 if kernel=='linear' else 1,
                                      neighbors=min(neighbors,len(v)),smoothing=smoothing)
         field=np.zeros(len(targets));indices=np.flatnonzero(valid)
@@ -53,14 +85,16 @@ def contact_surface(constraints,bounds,resolution=25,kernel='thin_plate_spline',
             if cell.GetNumberOfPoints()!=3:continue
             face=[offset+cell.GetPointId(j) for j in range(3)];a,b,c=np.asarray([vertices[j] for j in face])
             if len(set(face))==3 and np.linalg.norm(np.cross(b-a,c-a))>1e-12:faces.append(face);count+=1
-        counts.append({'zone':zone,'samples':len(v),'faces':count})
+        counts.append({'zone':zone,'samples':len(v),'faces':count,'supported_nodes':int(valid.sum())})
     if not faces:raise ValueError('Bounds дотор zero-contact surface алга.')
     mesh={'name':'Contact RBF · '+kernel,'role':'implicit_contact','vertices':vertices,'faces':faces}
     return mesh,{'kernel':kernel,'ranges':list(ranges),'angles':list(angles),'fault_zone_counts':counts,'fault_barrier':'crossing cells omitted; finite grid gap',
-                 'bounds':list(bounds),'resolution':resolution,'extrapolation':'within supplied bounds','geological_review':False,'report':mesh_report(mesh)}
+                 'bounds':list(bounds),'resolution':resolution,'fold':fold,'support_m':support_m,'kernel_smoothing':smoothing,
+                 'neighbors':neighbors,'unsupported_zones':sorted(set(np.unique(target_zones).tolist())-set(unique)),
+                 'extrapolation':'same-zone radius at grid nodes' if support_m else 'within supplied bounds','geological_review':False,'report':mesh_report(mesh)}
 
 
-def lithology_constraints(project,rock,length=5):
+def lithology_constraints(project,rock,length=5,*,contacts=False):
     """Binary rock/non-rock midpoint controls from real logged intervals.
 
     A classification field, not a signed-distance measurement. Unlogged regions
@@ -82,4 +116,34 @@ def lithology_constraints(project,rock,length=5):
         for i in range(n):
             xyz=traces[r.hole_id].at(r.from_m+(i+.5)*(r.to_m-r.from_m)/n)
             rows.append({**dict(zip('xyz',xyz)),'value':1. if r.rock==rock else -1.})
+    if contacts:
+        from .strata import group_logs
+        from .fault_network import FaultNetwork
+        network = FaultNetwork(project.workspace.get("faults", []))
+        for hole, logs in group_logs(project.lithology).items():
+            for before, after in zip(logs, logs[1:]):
+                if (before.rock == rock) == (after.rock == rock) or before.to_m != after.from_m:
+                    continue
+                # A change across a fault may be a tectonic contact. Do not pin it.
+                trace = traces[hole]
+                depth = before.to_m
+                eps = min(.001, (depth-before.from_m)/2, (after.to_m-depth)/2)
+                if network.fields and network.zone(trace.at(depth-eps)) != network.zone(trace.at(depth+eps)):
+                    continue
+                rows.append({**dict(zip("xyz", trace.at(depth))), "value": 0.})
+                if len(rows) > 10000:
+                    raise ValueError("Too many contact and midpoint controls (maximum 10000)")
     return rows
+
+
+def logged_surface(project, rock, bounds, length=5, *, contacts=True, cancel=None, **options):
+    """Binary recurring lithology/vein contacts. Never replace the ordered TIN model."""
+    controls = lithology_constraints(project, rock, length, contacts=contacts)
+    mesh, report = contact_surface(controls, bounds, faults=project.workspace.get("faults", []),
+                                   cancel=cancel, **options)
+    mesh["name"] = "Lithology " + rock
+    report.update(field="signed lithology indicators with optional logged contacts",
+                  target_rock=rock, support_length_m=length,
+                  contact_count=sum(c["value"] == 0 for c in controls),
+                  controls=len(controls), contacts_enabled=contacts)
+    return mesh, report

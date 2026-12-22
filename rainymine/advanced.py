@@ -52,12 +52,12 @@ class AdvancedWorkbench(NavigationWorkbench):
             model=self.project.workspace.get('block_model')
             if not model:raise ValueError('Эхлээд блок модель үүсгэнэ үү.')
             settings=self.params('Undiscounted pit — model хилээс гаднах stripping орохгүй',{
-                'Density t/m3':2.7,'Price / grade-unit / tonne':100,'Recovery 0–1':.9,
+                'Fallback density t/m3':2.7,'Price / grade-unit / tonne':100,'Recovery 0–1':.9,
                 'Mining cost / tonne':3,'Processing cost / tonne':12,'Slope degrees':45})
             if not settings:return
             model=deepcopy(model)
             def work(cancel):
-                result=economic_pit(model,*[float(settings[k]) for k in ('Density t/m3','Price / grade-unit / tonne','Recovery 0–1','Mining cost / tonne','Processing cost / tonne','Slope degrees')])
+                result=economic_pit(model,*[float(settings[k]) for k in ('Fallback density t/m3','Price / grade-unit / tonne','Recovery 0–1','Mining cost / tonne','Processing cost / tonne','Slope degrees')])
                 if cancel():return None
                 return result,pit_mesh(model,result['selected_indices']) if result['selected_indices'] else None
             def apply(output):

@@ -78,7 +78,7 @@ def apply_render_options(scene):
         clip_actor(scene,actor)
         actor.GetProperty().SetEdgeVisibility(key=='surface' or (quality and key not in ('holes','collars','selected')))
         actor.GetProperty().SetEdgeColor(.15,.22,.27);actor.GetProperty().SetLineWidth(1 if key not in ('holes','selected') else 4 if key=='holes' else 7)
-    limits=value['scalar_range'] or [0,scene.grade_max]
+    limits = [0,scene.grade_max] if scene.mode == "lithology" else value['scalar_range'] or [0,scene.grade_max]
     scene.lut.SetTableRange(*limits)
     for key in ('blocks','holes'):
         if key in scene.actors:scene.actors[key].GetMapper().SetScalarRange(*limits)

@@ -1,6 +1,6 @@
 """Mongolian evaluation/activation dialog. Expiry never deletes user projects."""
 from datetime import datetime, timezone
-from .i18n import tr
+from .i18n import language, tr
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QLineEdit, QPushButton, QFileDialog, QMessageBox
 
@@ -22,6 +22,14 @@ class LicenseDialog(QDialog):
         device = QLineEdit(manager.device)
         device.setReadOnly(True)
         layout.addWidget(device)
+        if manager.keys:
+            prefix = 'Issuer ID' if language() == 'en' else 'Лиценз олгогчийн түлхүүр'
+            issuers = QLabel(prefix + ' · ' + ', '.join(sorted(manager.keys)))
+            issuers.setObjectName('licenseIssuerIds')
+            issuers.setTextFormat(Qt.TextFormat.PlainText)
+            issuers.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            issuers.setWordWrap(True)
+            layout.addWidget(issuers)
         note = QLabel('Туршилт эхлүүлснээс хойш 168 цаг үргэлжилнэ. Хугацаа дуусахад лиценз шаардлагатай.\nТөслийн файл устахгүй. Интернэт болон төлбөрийн мэдээлэл шаардахгүй.')
         note.setWordWrap(True)
         layout.addWidget(note)

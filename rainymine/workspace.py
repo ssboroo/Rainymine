@@ -10,14 +10,15 @@ from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
     QPushButton, QSizePolicy, QMenu, QGridLayout, QLayout)
 from .advanced import AdvancedWorkbench
 from .workbench import icon
-from .theme import THEME
-from .icons import brand_icon, semantic_icon
+from .theme import THEME, interface_theme, INTERFACE_SCALES
+from .icons import brand_icon, semantic_icon, command_kind, TAB_ICONS, TAB_COLORS
 from .presentation import CommandPalette
 from .i18n import tr, language, set_language, UiLocalizer
 from .ribbon import RibbonButton
 from .ebmz_ui import EbmzTools
 from .v2_ui import V2Tools
 from .product_tools import ProductTools
+from .strata_ui import StrataTools
 
 
 class BlockTableModel(QAbstractTableModel):
@@ -89,7 +90,7 @@ from .srs_ui import SrsTools
 from .pro_tools import ProTools
 
 
-class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, AdvancedWorkbench):
+class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, AdvancedWorkbench):
     def __init__(self):
         self._workspace_ready = False
         self.labels_visible = False
@@ -121,10 +122,27 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.setWindowIcon(brand_icon())
         self.tool_catalog = {b.property('commandSource'): b for i in range(self.ribbon.count()) for b in self.ribbon.widget(i).findChildren(QToolButton) if b.property('commandSource')}
         self.polish_controls()
+        self.all_menus = QToolButton()
+        self.all_menus.setObjectName("menuIndex")
+        self.all_menus.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.all_menus.setIcon(icon("grid"))
+        self.all_menus.setMinimumSize(34, 26)
+        menu = QMenu(self.all_menus)
+        def refresh_menus():
+            menu.clear()
+            for action in self.menuBar().actions():
+                if action.menu() is not None:
+                    menu.addMenu(action.menu())
+        menu.aboutToShow.connect(refresh_menus)
+        self.all_menus.setMenu(menu)
+        self.menuBar().setCornerWidget(self.all_menus)
+        self.set_interface_scale(QSettings('Rainy Studio', 'RAINYMINE').value('ui/scale', 100), persist=False)
         self.update_labels()
         if self.project.name.startswith('ЖИШЭЭ'):
             self.display_buttons['Тасалж харах'].setChecked(True)
             self.toggle_cutaway(True)
+        from .update_check import install_actions
+        install_actions(self)
         self.localizer = UiLocalizer(self)
         self.set_language(QSettings('Rainy Studio', 'RAINYMINE').value('ui/language', 'mn'), persist=False)
         if available and available.height() < 680:
@@ -159,7 +177,12 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.project_pages.setObjectName('projectPages')
         layer_panel = self.layer_dock.widget()
         layer_panel.setParent(None)
-        self.project_pages.addTab(layer_panel, 'Давхаргууд')
+        self.layer_scroll = QScrollArea()
+        self.layer_scroll.setWidgetResizable(True)
+        self.layer_scroll.setWidget(layer_panel)
+        self.layer_list.setMinimumHeight(146)
+        layer_panel.layout().itemAt(1).layout().setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.project_pages.addTab(self.layer_scroll, 'Давхаргууд')
         for dock, title in ((project_dock, 'Цооногууд'), (section_dock, 'Огтлол')):
             panel = dock.widget()
             panel.setParent(None)
@@ -181,6 +204,8 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.layer_list.setColumnWidth(1,52)
         # The bottom data grid belongs under the viewport, between the two sidebars.
         self.table.setParent(None)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         table_dock.setWidget(QWidget())
         table_dock.hide()
         self.removeDockWidget(table_dock)
@@ -223,6 +248,8 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         view_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         view_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         view_scroll.setWidget(viewbar)
+        self.view_scroll = view_scroll
+        view_scroll.viewport().installEventFilter(self)
         view_scroll.setFixedHeight(44)
         layout.addWidget(view_scroll)
         self.workspace_split = QSplitter(Qt.Orientation.Vertical)
@@ -267,7 +294,10 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.project_summary.setTextFormat(Qt.TextFormat.PlainText)
         self.project_summary.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.project_summary.setMargin(15)
-        self.assistant_tabs.addTab(self.project_summary, 'Төсөл')
+        summary_scroll = QScrollArea()
+        summary_scroll.setWidgetResizable(True)
+        summary_scroll.setWidget(self.project_summary)
+        self.assistant_tabs.addTab(summary_scroll, 'Төсөл')
         self.support.setWidget(self.assistant_tabs)
         self.support.setWindowTitle('Шинж ба туслах')
         self.support.setMinimumWidth(285)
@@ -303,6 +333,16 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
             command.clicked.connect(callback)
             report_layout.addWidget(command)
         self.ribbon.widget(3).layout().addWidget(report_group)
+        from .stockpile_plan import stockpile_dialog
+        stock = RibbonButton()
+        stock.setText('Овоолгын хуваарь')
+        stock.setIcon(icon('stockpile'))
+        stock.clicked.connect(lambda: self.guard(lambda: stockpile_dialog(self)))
+        self.ribbon.widget(4).findChildren(QGroupBox)[-1].layout().addWidget(stock)
+        report = RibbonButton()
+        report.setText('Хуваарийн тайлан')
+        report.clicked.connect(lambda: self.guard(self.review_plan))
+        self.ribbon.widget(4).findChildren(QGroupBox)[-1].layout().addWidget(report)
         # Integrate advanced tools into the six categories shown in the reference.
         advanced = self.ribbon.widget(7)
         extra_groups = {}
@@ -338,7 +378,9 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
                    ('Огтлол', 'section', self.open_section_controls), ('Хэмжих', 'measure', lambda: self.measure.setChecked(not self.measure.isChecked())),
                    ('Хайх', 'search', self.focus_search), ('Шилжүүлэх', 'pan', self.pan_view),
                    ('Эргүүлэх', 'rotate', self.rotate_view), ('Томруулах', 'zoom', self.zoom_view),
-                   ('Сонгох', 'pick', lambda: self.measure.setChecked(False)), ('Тохиргоо', 'gear', self.settings)]
+                   ('Сонгох', 'pick', lambda: self.measure.setChecked(False)), ('Тохиргоо', 'gear', self.settings),
+                   ('Жишээ ажиллуулах', 'play', self.training_example),
+                   ('Төхөөрөмж шалгах', 'device', self.check_device)]
         for title, kind, callback in actions:
             button = RibbonButton()
             button.setText(title)
@@ -366,7 +408,7 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
             if not grouped:
                 buttons = list(previous.findChildren(QToolButton))
                 grouped = [('Файл', buttons[:5]), ('Ажлын орчин', buttons[5:9]),
-                           ('Камер', buttons[9:])]
+                           ('Камер', buttons[9:13]), ('Хэрэгсэл', buttons[13:])]
             content = QWidget()
             row = QHBoxLayout(content)
             row.setContentsMargins(6, 4, 6, 2)
@@ -407,7 +449,30 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.ribbon.tabBar().setUsesScrollButtons(True)
         self.ribbon.tabBar().setExpanding(False)
         self.build_product_ribbon();self.build_render_controls()
+        self.build_strata_ribbon()
         self.fit_ribbon_height()
+
+    def check_device(self):
+        from .device_ui import start_check
+        self.guard(lambda: start_check(self))
+
+    def training_example(self):
+        from .data_tools import History
+        from .workflow import training_project
+        from .schedule_ui import show_plan
+        def run():
+            if not self.may_discard():
+                return
+            def apply(project):
+                self.recovery.clear()
+                self.path = None
+                self.history = History()
+                self.commit(project)
+                self.ribbon.setCurrentIndex(4)
+                self.change_workspace_view("iso")
+                show_plan(self, project.workspace["schedule"])
+            self.launch_task(tr("Жишээ ажиллуулах"), training_project, apply)
+        self.guard(run)
 
     def focus_search(self):
         self.layer_dock.show()
@@ -461,6 +526,8 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         groups = {}
         for title in ('Төслийн өгөгдөл', 'Цооногууд', 'Блок загвар', 'Геометр / Уурхай'):
             group = QTreeWidgetItem([tr(title), ''])
+            kind = ('layers', 'holes', 'cube', 'pit')[len(groups)]
+            group.setIcon(0, icon(kind, TAB_COLORS[len(groups)+1]))
             self.layer_list.addTopLevelItem(group)
             groups[title] = group
         current = None
@@ -485,25 +552,49 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.layer_selected(self.layer_list.currentItem())
 
     def refresh(self):
+        if self.project.workspace.get("linked_strata"):
+            from .strata_model import sync_strata
+            sync_strata(self.project)
+        from .block_schedule import sync_schedules
+        sync_schedules(self.project)
         super().refresh()
         if self._workspace_ready:
             self.refresh_workspace()
 
     def refresh_workspace(self):
         blocks = self.project.workspace.get('block_model', {}).get('blocks', [])
+        if self.block_model.blocks is not blocks:
+            self.inspected_row = None
+            self.picked_info.setText(tr('3D дээр цооног эсвэл блок дарж сонгоно.'))
         self._table_sync = True
         self.block_model.set_blocks(blocks, self.project.grade_unit, self.scene.grade_max)
         self._table_sync = False
         if hasattr(self,'inspector_values'):
             for value in self.inspector_values.values():value.setText('—')
             self.selection_hint.show()
+            row = getattr(self, 'inspected_row', None)
+            if row is not None and row < len(blocks):
+                current = self.assistant_tabs.currentWidget()
+                self.show_block_properties(row)
+                self.assistant_tabs.setCurrentWidget(current)
+                if self.active_layer == 'blocks':
+                    self.picked_info.setText(self.block_selection_text(row, blocks[row]))
         self.workspace_title.setText(tr(f'{len(blocks):,} блок'))
+        if self.project.workspace.get("linked_strata", {}).get("state") == "inputs_changed":
+            self.workspace_title.setText(tr("Өгөгдөл өөрчлөгдсөн · Давхарга шинэчлэх"))
+        if hasattr(self, 'interface_scale'):
+            self.fit_viewbar()
         self.brand_project.setText(self.project.name)
         self.brand_project.setToolTip(self.project.name)
         self.update_labels()
         self.apply_view_preferences()
+        for scene in (self.scene, self.secondary):
+            if scene and scene.mode == 'lithology':
+                scene.legend.SetTitle(tr('Литологи'))
         if hasattr(self, 'localizer'):
             self.localizer.apply(self)
+        self.statusBar().showMessage(tr(self.project.crs)+' • '+tr('Сургалтын / туршилтын хувилбар'))
+        self.coordinates.setText((self.project.crs_code or tr('Локал метр'))+'  |  X —  Y —  Z —')
         self.data_tabs.setTabText(0, tr(f'Блок загвар · {len(blocks):,}'))
         self.project_summary.setText(f'{self.project.name}\n\n{len(self.project.collars):,} цооног\n{len(self.project.assays):,} сорьц\n{len(blocks):,} блок\n\nКоординат: {self.project.crs_code or "Локал метр"}\nАгуулгын нэгж: {self.project.grade_unit}\n\nТөслийн мэдээлэл энэ самбарт локал харагдана. AI модельд төслийн өгөгдөл дамжуулахгүй.\n\nRAINY STUDIO · 90220101')
         if language()=='en':self.update_english_summary()
@@ -555,24 +646,35 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         row.setContentsMargins(10, 5, 10, 5)
         logo = QLabel()
         logo.setPixmap(brand_icon().pixmap(30, 30))
+        logo.setFixedWidth(32)
         row.addWidget(logo)
         name = QLabel('RAINY<span style="color:#00a8ad">MINE</span>')
         name.setObjectName('wordmark')
+        name.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         row.addWidget(name)
         year = QLabel('2026')
         year.setObjectName('projectTitle')
         row.addWidget(year)
+        self.year_label = year
         self.brand_project = QLabel()
         self.brand_project.setTextFormat(Qt.TextFormat.PlainText)
         self.brand_project.setProperty('userText', True)
         self.brand_project.setObjectName('projectTitle')
         self.brand_project.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row.addWidget(self.brand_project, 1)
+        row.addStretch(1)
         search = QPushButton('Үйлдэл хайх · Ctrl K')
         search.setObjectName('commandSearch')
         search.setIcon(icon('search'))
         search.clicked.connect(self.command_palette)
         row.addWidget(search)
+        self.scale_combo = QComboBox()
+        self.scale_combo.setObjectName('interfaceScale')
+        self.scale_combo.setToolTip('Интерфэйсийн хэмжээ')
+        for scale in INTERFACE_SCALES:
+            self.scale_combo.addItem(f'{scale}%', scale)
+        self.scale_combo.activated.connect(lambda i: self.set_interface_scale(self.scale_combo.itemData(i)))
+        row.addWidget(self.scale_combo)
         self.language_combo = QComboBox()
         self.language_combo.setObjectName('languageSelector')
         self.language_combo.setAccessibleName('Language / Хэл')
@@ -585,6 +687,7 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         badge = QLabel('ОФФЛАЙН')
         badge.setObjectName('offlineBadge')
         row.addWidget(badge)
+        self.offline_badge = badge
         panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.masthead.addWidget(panel)
         ribbon_bar = next(bar for bar in self.findChildren(QToolBar) if bar.windowTitle() == 'Ribbon')
@@ -606,13 +709,31 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.data_action = QAction('Өгөгдлийн хүснэгт', self)
         self.data_action.setCheckable(True)
         self.data_action.setChecked(True)
-        self.data_action.toggled.connect(self.data_tabs.setVisible)
+        self.table_panel = QDockWidget('Өгөгдлийн хүснэгт', self)
+        self.table_panel.setObjectName("floatingDataPanel")
+        self.table_panel.setAllowedAreas(Qt.DockWidgetArea.NoDockWidgetArea)
+        self.table_panel.hide()
+        self.table_panel.visibilityChanged.connect(self.sync_table_panel)
+        self.data_action.toggled.connect(self.show_data_table)
         self.panels_menu.addAction(self.data_action)
+        self.detach_action = QAction(icon("grid"), 'Хүснэгтийг тусдаа цонхонд', self)
+        self.detach_action.setCheckable(True)
+        self.detach_action.toggled.connect(self.detach_table)
+        self.panels_menu.addAction(self.detach_action)
+        self.action(self.panels_menu, 'Блокийн нэмэлт 3D цонх', self.extra_block_view)
         self.action(self.panels_menu, 'Үйлдэл хайх', self.command_palette, 'Ctrl+K')
         self.action(self.panels_menu, 'Хэрэгслийн мөр хураах / дэлгэх', self.collapse_ribbon, 'Ctrl+F1')
         self.action(self.panels_menu, '3D төвлөрсөн горим', self.focus_workspace, 'F10')
         guide = QWidget()
         guide_layout = QVBoxLayout(guide)
+        self.action(self.help_menu, 'Төхөөрөмж шалгах', self.check_device)
+        check = QPushButton('Төхөөрөмж шалгах')
+        check.setIcon(icon('device'))
+        check.clicked.connect(self.check_device)
+        guide_layout.addWidget(check)
+        note = QLabel('Түр жишээ ашиглан шалгана. Таны төслийг өөрчлөхгүй.')
+        note.setWordWrap(True)
+        guide_layout.addWidget(note)
         for title, description, callback in (
             ('① Өгөгдөл оруулах', 'Амсар, замнал, сорьцын CSV мэдээллээ импортлоно.', lambda: self.import_data('collars')),
             ('② Загвар тохируулах', 'Блокийн хэмжээ, домэйн, үнэлгээний параметрээ тохируулна.', self.block_dialog),
@@ -624,7 +745,10 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
             note.setWordWrap(True)
             guide_layout.addWidget(note)
         guide_layout.addStretch()
-        self.assistant_tabs.addTab(guide, 'Эхлэх')
+        guide_scroll = QScrollArea()
+        guide_scroll.setWidgetResizable(True)
+        guide_scroll.setWidget(guide)
+        self.assistant_tabs.addTab(guide_scroll, 'Эхлэх')
 
     def polish_controls(self):
         for button in self.findChildren(QToolButton):
@@ -636,6 +760,21 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
                 button.setIcon(semantic_icon(button.text(), button.icon()))
                 if isinstance(button, RibbonButton):
                     button.fit_caption()
+        for index, (kind, color) in enumerate(zip(TAB_ICONS, TAB_COLORS)):
+            self.ribbon.setTabIcon(index, icon(kind, color))
+            for command in self.ribbon.widget(index).findChildren(RibbonButton):
+                source = command.property('commandSource') or command.text()
+                glyph = command_kind(source)
+                if glyph:
+                    command.setIcon(icon(glyph, color))
+                command.setProperty('iconKind', glyph)
+        for action in self.findChildren(QAction):
+            if action.text() and action.menu() is None and not action.isSeparator() and action.icon().isNull() and not action.isCheckable():
+                kind = command_kind(action.text())
+                if kind or action.property('toolCategory'):
+                    action.setIcon(icon(kind or 'workflow'))
+        for key, kind in [('iso', 'cube'), ('section', 'section'), ('top', 'map')]:
+            self.view_buttons[key].setIcon(icon(kind))
         self.workspace_title.setTextFormat(Qt.TextFormat.PlainText)
         self.search.setClearButtonEnabled(True)
         self.search.setAccessibleName('Цооногийн нэрээр хайх')
@@ -669,6 +808,76 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         if self._workspace_ready:
             self.update_labels()
 
+    def set_interface_scale(self, value, persist=True):
+        try:
+            value = int(value)
+        except (ValueError, TypeError):
+            value = 100
+        self.interface_scale = value if value in INTERFACE_SCALES else 100
+        scale = self.interface_scale
+        self.scale_combo.setCurrentIndex(self.scale_combo.findData(scale))
+        if persist:
+            QSettings('Rainy Studio', 'RAINYMINE').setValue('ui/scale', scale)
+        self.setStyleSheet(interface_theme(scale))
+        side = round(20*scale/100)
+        self.ribbon.setIconSize(QSize(side, side))
+        for index in range(self.ribbon.count()):
+            page = self.ribbon.widget(index).widget()
+            for button in page.findChildren(RibbonButton):
+                button.set_scale(scale)
+            for group in page.findChildren(QGroupBox):
+                group.layout().setContentsMargins(5, 2, 5, round(22*scale/100))
+                group.layout().invalidate()
+            page.layout().invalidate()
+        for button in [*self.view_buttons.values(), *self.display_buttons.values(), self.labels_button]:
+            side = round(18*scale/100)
+            button.setIconSize(QSize(side, side))
+            button.setMinimumSize(max(32, side+14), max(32, side+14))
+        self.layer_list.setIconSize(QSize(side, side))
+        self.layer_list.setColumnWidth(1, round(60*scale/100))
+        self.inspector_form.setContentsMargins(14, round(34*scale/100), 14, 14)
+        for table in (self.block_table, self.table):
+            table.verticalHeader().setDefaultSectionSize(max(28, round(31*scale/100)))
+        for i, width in enumerate((105, 130, 145, 115, 125, 125, 135)):
+            self.block_table.setColumnWidth(i, max(105, round(width*scale/100)))
+            self.table.setColumnWidth(i, max(118, round(138*scale/100)))
+        self.fit_viewbar()
+        self.fit_ribbon_height()
+
+    def fit_viewbar(self):
+        compact_window = self.size().width() < 850*self.interface_scale/100
+        for item in (self.year_label, self.offline_badge, self.status_contact):
+            item.setVisible(not compact_window)
+        self.brand_project.setVisible(self.size().width() >= 910*self.interface_scale/100)
+        view = self.view_scroll
+        width = view.width()
+        compact = width < 640*self.interface_scale/100
+        style = Qt.ToolButtonStyle.ToolButtonIconOnly if compact else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        for button in self.view_buttons.values():
+            button.setToolButtonStyle(style)
+        self.workspace_title.setVisible(width >= 430*self.interface_scale/100 or
+                                        self.project.workspace.get("linked_strata", {}).get("state") == "inputs_changed")
+        self.workspace_title.setToolTip(self.workspace_title.text())
+        bar = view.widget().layout()
+        height = bar.minimumSize().height()+4
+        if width < bar.minimumSize().width()+4:
+            height += view.horizontalScrollBar().sizeHint().height()
+        if height != view.height():
+            view.setFixedHeight(height)
+
+    def eventFilter(self, obj, event):
+        from PySide6.QtCore import QEvent
+        if (event.type() == QEvent.Type.Resize and hasattr(self, "interface_scale")
+                and obj is self.view_scroll.viewport()):
+            self.fit_viewbar()
+        return super().eventFilter(obj, event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, '_workspace_ready', False) and hasattr(self, 'interface_scale'):
+            self.fit_viewbar()
+            self.fit_ribbon_height()
+
     def fit_ribbon_height(self):
         if self.ribbon_collapsed:
             self.ribbon.setFixedHeight(self.ribbon.tabBar().sizeHint().height()+2)
@@ -685,30 +894,67 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.ribbon_collapsed = not self.ribbon_collapsed
         self.fit_ribbon_height()
 
+    def show_data_table(self, visible):
+        panel = self.table_panel if self.table_panel.widget() is self.data_tabs else self.data_tabs
+        panel.setVisible(visible)
+
+    def sync_table_panel(self, visible):
+        if self.table_panel.widget() is self.data_tabs and not self.focus_active:
+            self.data_action.setChecked(visible)
+
+    def detach_table(self, floating):
+        if self.focus_active:
+            self.focus_workspace()
+        if floating:
+            self._table_split_sizes = self.workspace_split.sizes()
+            self.table_panel.setWidget(self.data_tabs)
+            self.table_panel.setFloating(True)
+            self.table_panel.resize(min(960, self.size().width()), min(480, self.size().height()))
+            self.table_panel.show()
+        else:
+            self.table_panel.setWidget(None)
+            self.table_panel.hide()
+            self.workspace_split.addWidget(self.data_tabs)
+            self.workspace_split.setSizes(self._table_split_sizes)
+        self.data_tabs.show()
+        self.data_action.setChecked(True)
+
+    def extra_block_view(self):
+        def show():
+            from .large_view import LargePreviewFactory, model_preview
+            model = self.project.workspace.get("block_model")
+            if not model or not model.get("blocks"):
+                raise ValueError(tr("Эхлээд давхаргын загвараа шинэчилнэ үү."))
+            payload = model_preview(model, self.project.grade_unit)
+            LargePreviewFactory.show(self, payload, tr("Блокийн нэмэлт 3D цонх") + " · " + self.project.name)
+        self.guard(show)
+
     def focus_workspace(self):
-        items = (self.layer_dock, self.support, self.data_tabs, self.ribbon)
+        panel = self.table_panel if self.table_panel.widget() is self.data_tabs else self.data_tabs
+        items = (self.layer_dock, self.support, panel, self.ribbon)
         if not self.focus_active:
             self._focus_visibility = [not item.isHidden() for item in items]
+            self.focus_active = True
             for item in items:
                 item.hide()
         else:
             for item, visible in zip(items, self._focus_visibility):
                 item.setVisible(visible)
-        self.focus_active = not self.focus_active
+            self.focus_active = False
 
     def command_palette(self):
         entries = []
         seen = set()
-        for button in self.ribbon.findChildren(QToolButton):
+        for button in self.tool_catalog.values():
             title = button.text().replace('\n', ' ').strip()
             if title and title not in seen:
                 seen.add(title)
-                entries.append((title, button.click, button.isEnabled()))
+                entries.append((title, button.click, button.isEnabled(), button.icon()))
         for action in self.findChildren(QAction):
             title = action.text().replace('&', '').strip()
-            if title and title not in seen and not action.isSeparator():
+            if title and title not in seen and action.menu() is None and not action.isSeparator():
                 seen.add(title)
-                entries.append((title, action.trigger, action.isEnabled()))
+                entries.append((title, action.trigger, action.isEnabled(), action.icon()))
         CommandPalette(self, entries).exec()
 
     def createPopupMenu(self):
@@ -763,6 +1009,7 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         if not 0 <= row < self.block_model.rowCount():
             return
         block = self.block_model.blocks[row]
+        self.inspected_row = row
         self.block_inspector.setChecked(True)
         self.selection_hint.hide()
         self.assistant_tabs.setCurrentWidget(self.inspector_scroll)
@@ -853,6 +1100,15 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         for index,topic in enumerate(TOPICS,1):self.support.manual.setItemText(index,localize(topic,code)['title'])
         self.support.manual.setItemText(0,tr('Зааврыг шууд үзэх — модель шаардахгүй'))
         self.language_combo.setCurrentIndex(self.language_combo.findData(code))
+        for i, field in enumerate(('Цооног','X / Зүүн, м','Y / Хойд, м','Z / Өндөр, м','Гүн, м','Азимут, °','Налуу, °')):
+            self.table.horizontalHeaderItem(i).setText(tr(field))
+        self.all_menus.setAccessibleName(tr("Бүх цэс"))
+        self.all_menus.setToolTip(tr("Бүх цэс"))
+        self.scale_combo.setAccessibleName(tr("Интерфэйсийн хэмжээ"))
+        for button in [*self.view_buttons.values(), self.labels_button, *self.display_buttons.values()]:
+            button.setToolTip(button.text())
+            button.setAccessibleName(button.text())
+        self.fit_viewbar()
         self.fit_ribbon_height()
         self.block_model.headerDataChanged.emit(Qt.Orientation.Horizontal,0,6)
         for index,title in enumerate(('Давхарга','Тоо')):
@@ -873,7 +1129,8 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
             self.project_summary.setText(f'{self.project.name}\n\n{len(self.project.collars):,} drillholes\n{len(self.project.assays):,} assays\n{len(blocks):,} blocks\n\nCRS: {self.project.crs_code or "Local metres"}\nGrade unit: {self.project.grade_unit}\n\nProject data stays local and is never passed to the assistant model.\n\nRAINY STUDIO · 90220101')
         for scene in (self.scene,self.secondary):
             if scene:
-                scene.legend.SetTitle(('Grade ' if code=='en' else 'Агуулга ')+self.project.grade_unit)
+                scene.legend.SetTitle(tr("Литологи") if scene.mode=="lithology"
+                                      else ('Grade ' if code=='en' else 'Агуулга ')+self.project.grade_unit)
                 scene.window.Render()
 
     def apply_view_preferences(self):

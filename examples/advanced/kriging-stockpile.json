@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "name": "Кригинг ба овоолгын хуваарь",
+  "steps": [
+    {
+      "tool": "validate",
+      "params": {}
+    },
+    {
+      "tool": "logged_strata",
+      "params": {
+        "order": [
+          "Хучаас",
+          "Хүдэржилт",
+          "Суурь"
+        ],
+        "bounds": [
+          500000,
+          5300000,
+          0,
+          500020,
+          5300020,
+          30
+        ],
+        "size": [
+          10,
+          10,
+          10
+        ],
+        "levels": 1,
+        "max_edge": 0,
+        "densities": {
+          "Хучаас": 2.0,
+          "Хүдэржилт": 3.0,
+          "Суурь": 4.0
+        },
+        "estimate": {
+          "method": "kriging",
+          "composite_length": 10,
+          "minimum_holes": 2,
+          "minimum": 3,
+          "neighbors": 12,
+          "radii": [
+            30,
+            30,
+            20
+          ],
+          "variogram_ranges": [
+            40,
+            30,
+            15
+          ],
+          "variogram_angles": [
+            90,
+            0,
+            0
+          ],
+          "variogram_model": "spherical",
+          "nugget": 0.01,
+          "partial_sill": 1
+        }
+      }
+    },
+    {
+      "tool": "stockpile_plan",
+      "params": {
+        "density": 2.7,
+        "cutoff": 5,
+        "mining": 20000,
+        "processing": 5000,
+        "periods": 8,
+        "haul": 30000,
+        "storage": 15000,
+        "reclaim": 4000,
+        "price": 100000,
+        "recovery": 0.9,
+        "mining_cost": 2,
+        "milling_cost": 3,
+        "haul_cost": 0.5,
+        "discount": 0.1
+      }
+    }
+  ]
+}

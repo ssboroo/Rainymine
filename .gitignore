@@ -17,3 +17,10 @@ native/rainymine_core/target/
 *.whl
 
 assets/NATIVE-NOTICES.txt
+
+# Owner credentials and customer activation files are not build inputs.
+*.pem
+*.p12
+*.pfx
+*.key
+*.rainylic

@@ -139,6 +139,10 @@ class NavigationWorkbench(Workbench):
 def block_status_text(status):
     from .i18n import language
     labels={'estimated':('Үнэлэгдсэн','Estimated'),'exact_sample':('Сорьцын цэг','Exact sample'),
+            'outside_support':('Заагийн хүрээнээс гадуур','Outside contact support'),
+            'crossed_contacts':('Зааг огтлолцсон','Crossed contacts'),
+            'no_domain_samples':('Домэйнд сорьц алга','No domain samples'),
+            'outside_grade_range':('Агуулгын мужаас гадуур','Grade outside range'),
             'unestimated':('Үнэлээгүй','Unestimated'),'insufficient_support':('Сорьц хүрэлцэхгүй','Insufficient support'),
             'singular_kriging_system':('Систем сингуляр','Singular kriging system'),
             'invalid_variance':('Дисперс буруу','Invalid variance'),

@@ -13,15 +13,25 @@ class RecoveryStore:
         if not self.session.isalnum():
             raise ValueError('Invalid recovery session')
         self.path = self.root / (self.session + '.recovery')
+        self.previous = self.root / (self.session + '.previous.recovery')
 
     def write(self, project, original_path=None):
         document = {'schema': 1, 'saved_at': time.time(),
                     'original_path': str(original_path) if original_path else None,
                     'project': project.to_dict()}
-        text = json.dumps(document, ensure_ascii=False, allow_nan=False)
+        text = json.dumps(document, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
         if len(text.encode('utf-8')) > MAX_FILE:
             raise ValueError('Recovery exceeds project size limit')
         self.root.mkdir(parents=True, exist_ok=True)
+        # Rotate only readable generations. If either write fails, keep the last
+        # usable snapshot. Never touch the project file at original_path.
+        if self.path.is_file():
+            try:
+                self.read(self.path)
+            except (ValueError, KeyError, TypeError, RecursionError):
+                pass
+            else:
+                atomic_write(self.previous, self.path.read_text(encoding="utf-8"))
         atomic_write(self.path, text)
         return self.path
 
@@ -42,17 +52,18 @@ class RecoveryStore:
     def candidates(self):
         result = []
         for path in self.root.glob('*.recovery'):
-            if path == self.path:
+            if path in (self.path, self.previous):
                 continue
             try:
                 project, document = self.read(path)
                 result.append({'path': path, 'name': project.name,
                                'saved_at': document['saved_at'],
                                'original_path': document.get('original_path')})
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
                 # Preserve damaged snapshots for manual recovery; never delete them.
                 continue
         return sorted(result, key=lambda item: item['saved_at'], reverse=True)
 
     def clear(self):
+        self.previous.unlink(missing_ok=True)
         self.path.unlink(missing_ok=True)

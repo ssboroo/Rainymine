@@ -9,6 +9,15 @@ from .spatial import model_basis
 from .core import Trajectory
 
 
+def rock_color(index):
+    """Stable categorical palette shared with the section and logs."""
+    palette = ((.12, .48, .49), (.90, .57, .20), (.43, .41, .68), (.73, .34, .25),
+               (.36, .61, .34), (.17, .46, .68), (.72, .39, .61), (.55, .40, .28))
+    if index < len(palette):
+        return palette[index]
+    return colorsys.hsv_to_rgb((index * .618034) % 1, .55, .79)
+
+
 def readable_text(prop):
     """Use an installed Unicode font for Mongolian Ө/Ү in VTK annotations."""
     candidates = (Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts'/'segoeui.ttf',
@@ -35,6 +44,7 @@ class Scene:
             t=i/255
             self.lut.SetTableValue(i,*colorsys.hsv_to_rgb((1-t)*2/3,.85,.95),1)
         self.lut.Build()
+        self.grade_lut = self.lut
         self.legend=vtk.vtkScalarBarActor();self.legend.SetLookupTable(self.lut);self.legend.SetNumberOfLabels(5)
         self.legend.SetWidth(.11);self.legend.SetHeight(.35);self.legend.SetPosition(.85,.12)
         self.legend.SetUnconstrainedFontSize(True)
@@ -68,11 +78,30 @@ class Scene:
             coords.extend(p for mesh in project.workspace.get('meshes',[]) for p in mesh['vertices'])
             coords.extend(p for string in project.workspace.get('strings',[]) for p in string['points'])
         self.origin=tuple(sum(p[i] for p in coords)/len(coords) for i in range(3)) if coords else (0,0,0)
-        rock_codes={name:i+1 for i,name in enumerate(sorted({a.rock for a in project.lithology}))}
+        rocks = {a.rock for a in project.lithology}
+        rocks.update(b["lithology"] for b in project.workspace.get("block_model", {}).get("blocks", [])
+                     if isinstance(b.get("lithology"), str))
+        rock_codes={name:i+1 for i,name in enumerate(sorted(rocks))}
+        self.rock_codes = rock_codes
+        if not rock_codes and self.mode == "lithology":
+            self.mode = "assay"
+        self.lut = self.grade_lut
+        if self.mode == "lithology" and rock_codes:
+            self.lut = vtk.vtkLookupTable()
+            self.lut.SetNumberOfTableValues(len(rock_codes))
+            self.lut.IndexedLookupOn()
+            self.lut.SetNanColor(.72, .77, .81, 1)
+            for name, code in rock_codes.items():
+                self.lut.SetTableValue(code-1, *rock_color(code-1), 1)
+                self.lut.SetAnnotation(vtk.vtkVariant(float(code)), name)
+            self.lut.Build()
+            readable_text(self.legend.GetAnnotationTextProperty())
+        self.legend.SetLookupTable(self.lut)
         block_grades=[b['grade'] for b in project.workspace.get('block_model',{}).get('blocks',[]) if b.get('grade') is not None]
         self.grade_max=max(1,len(rock_codes)) if self.mode=='lithology' else max(1,max((a.grade for a in project.assays),default=1),max(block_grades,default=1))
-        self.lut.SetTableRange(0,self.grade_max);self.legend.SetTitle('Rock code' if self.mode=='lithology' else project.grade_unit)
-        points=vtk.vtkPoints();points.SetDataTypeToDouble();lines=vtk.vtkCellArray();scalars=vtk.vtkFloatArray();scalars.SetName('grade')
+        self.lut.SetTableRange(0,self.grade_max);self.legend.SetTitle('Lithology' if self.mode=='lithology' else project.grade_unit)
+        points=vtk.vtkPoints();points.SetDataTypeToDouble();lines=vtk.vtkCellArray();scalars=vtk.vtkFloatArray()
+        scalars.SetName('rock_code' if self.mode == "lithology" else 'grade')
         collars=vtk.vtkPoints();collars.SetDataTypeToDouble()
         assays={};surveys={}
         for station in project.surveys:surveys.setdefault(station.hole_id,[]).append(station)
@@ -133,7 +162,7 @@ class Scene:
             lines.InsertNextCell(len(pp))
             for p in pp:lines.InsertCellPoint(pts.InsertNextPoint(*self.local(p)))
             poly=vtk.vtkPolyData();poly.SetPoints(pts);poly.SetLines(lines)
-            self.add_poly('string_'+str(index),poly,(.95,.75,.3),line=True)
+            self.add_poly('string_'+str(index),poly,(.84,.1,.42) if s.get("planned_hole") else (.95,.75,.3),line=True)
         for index,m in enumerate(workspace.get('meshes',[])):
             pts=vtk.vtkPoints();pts.SetDataTypeToDouble();faces=vtk.vtkCellArray()
             for p in m['vertices']:pts.InsertNextPoint(*self.local(p))
@@ -141,17 +170,26 @@ class Scene:
                 faces.InsertNextCell(3)
                 for i in face:faces.InsertCellPoint(i)
             poly=vtk.vtkPolyData();poly.SetPoints(pts);poly.SetPolys(faces)
-            self.add_poly('mesh_'+str(index),poly,(.92,.24,.42) if m.get('role')=='fault_guide' else (.52,.65,.83),opacity=.25 if m.get('role')=='fault_guide' else .45)
+            color = (.92,.24,.42) if m.get('role')=='fault_guide' else (.52,.65,.83)
+            if m.get("role") == "logged_contact":
+                color = rock_color(self.rock_codes.get(m.get("below"), 1)-1)
+            if m.get("role") == "strata_solid":
+                color = rock_color(self.rock_codes.get(m.get("domain"), 1)-1)
+            self.add_poly('mesh_'+str(index),poly,color,opacity=.25 if m.get('role')=='fault_guide' else .45)
         model=workspace.get('block_model')
         if model:
             basis=model_basis(model);pivot=np.asarray(model.get('grid_origin',model['bounds'][:3]))
-            pts=vtk.vtkPoints();pts.SetDataTypeToDouble();faces=vtk.vtkCellArray();values=vtk.vtkFloatArray();values.SetName('grade');block_ids=vtk.vtkIntArray();block_ids.SetName('block_index')
+            pts=vtk.vtkPoints();pts.SetDataTypeToDouble();faces=vtk.vtkCellArray();values=vtk.vtkFloatArray()
+            values.SetName('rock_code' if self.mode == "lithology" else 'grade')
+            block_ids=vtk.vtkIntArray();block_ids.SetName('block_index')
             exposed=None
-            if workspace.get('block_display')=='exposed':
+            if self.mode != 'lithology' and workspace.get('block_display')=='exposed':
                 from .engineering import exposed_block_faces
                 exposed=exposed_block_faces(model['blocks'])
             for block_index,b in enumerate(model['blocks']):
-                if (b.get('grade') is None and not workspace.get('render_options',{}).get('show_null_blocks',False)) or (exposed is not None and not exposed[block_index]):continue
+                value = self.rock_codes.get(b.get("lithology")) if self.mode == "lithology" else b.get("grade")
+                if (value is None and not workspace.get('render_options',{}).get('show_null_blocks',False)) or (exposed is not None and not exposed[block_index]):continue
+                scalar = float("nan") if value is None else value
                 world=np.array([b['x'],b['y'],b['z']]);grid_center=pivot+(world-pivot)@basis
                 center=self.local(world);dims=[b['dx'],b['dy'],b['dz']]
                 if workspace.get('block_display','slices')=='slices':
@@ -163,7 +201,7 @@ class Scene:
                             p=list(grid_center);p[axis]=planes[axis];p[axes[0]]+=u*dims[axes[0]]/2;p[axes[1]]+=v*dims[axes[1]]/2;pts.InsertNextPoint(*self.local(pivot+(np.asarray(p)-pivot)@basis.T))
                         faces.InsertNextCell(4)
                         for i in range(4):faces.InsertCellPoint(start+i)
-                        values.InsertNextValue(float('nan') if b['grade'] is None else b['grade']);block_ids.InsertNextValue(block_index)
+                        values.InsertNextValue(scalar);block_ids.InsertNextValue(block_index)
                 else:
                     start=pts.GetNumberOfPoints()
                     for x,y,z in ((-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)):
@@ -173,10 +211,9 @@ class Scene:
                         if exposed is not None and face_index not in exposed[block_index]:continue
                         faces.InsertNextCell(4)
                         for i in face:faces.InsertCellPoint(start+i)
-                        values.InsertNextValue(float('nan') if b['grade'] is None else b['grade']);block_ids.InsertNextValue(block_index)
+                        values.InsertNextValue(scalar);block_ids.InsertNextValue(block_index)
             poly=vtk.vtkPolyData();poly.SetPoints(pts);poly.SetPolys(faces);poly.GetCellData().SetScalars(values);poly.GetCellData().AddArray(block_ids)
             self.add_poly('blocks',poly,(.4,.8,.7),opacity=1.,scalar=True)
-            self.actors['blocks'].SetVisibility(self.mode!='lithology')
 
     def highlight_blocks(self,indices,maximum=2000):
         if self.block_highlight:self.renderer.RemoveActor(self.block_highlight);self.block_highlight=None
@@ -276,7 +313,6 @@ class Scene:
         for key,style in self.project.workspace.get('layer_styles',{}).items():
             if key not in self.actors:continue
             actor=self.actors[key];prop=actor.GetProperty();self.visible(key,style.get('visible',True))
-            if key=='blocks' and self.mode=='lithology':actor.SetVisibility(False)
             prop.SetOpacity(style.get('opacity',self.base_properties.get(key,{}).get('opacity',1.)))
             mode=style.get('representation','surface')
             {'surface':prop.SetRepresentationToSurface,'wireframe':prop.SetRepresentationToWireframe,'points':prop.SetRepresentationToPoints}[mode]()
@@ -340,8 +376,10 @@ class Scene:
             surface.GetProperty().SetEdgeColor(.79, .85, .89)
         if self.coordinate_grid:
             self.renderer.RemoveActor(self.coordinate_grid)
+            self.coordinate_grid = None
         if self.coordinate_text:
             self.renderer.RemoveActor2D(self.coordinate_text)
+            self.coordinate_text = None
         if not self.sources:
             return
         bounds = [poly.GetBounds() for poly in self.sources.values() if poly.GetNumberOfPoints()]
@@ -354,7 +392,11 @@ class Scene:
         grid.SetFlyModeToFurthestTriad()
         grid.SetUse2DMode(True)
         grid.XAxisLabelVisibilityOff();grid.YAxisLabelVisibilityOff();grid.ZAxisLabelVisibilityOff()
-        grid.SetXTitle('');grid.SetYTitle('');grid.SetZTitle('')
+        # vtkAxisActor can pass an empty title to vtkVectorText even if
+        # numeric tick labels are hidden. Use real coordinate names.
+        grid.SetXTitle('E')
+        grid.SetYTitle('N')
+        grid.SetZTitle('Z')
         for axis, (low, high) in enumerate(((0,1),(2,3),(4,5))):
             getattr(grid, ('SetXAxisRange','SetYAxisRange','SetZAxisRange')[axis])(
                 extent[low]+self.origin[axis], extent[high]+self.origin[axis])
@@ -392,8 +434,23 @@ class Scene:
             return
         extent = [min(b[i] for b in bounds) if i%2==0 else max(b[i] for b in bounds) for i in range(6)]
         self.renderer.ResetCamera(extent)
-        # Reserve a modest margin for the legend, avoiding 3D annotation bounds.
-        self.renderer.GetActiveCamera().Zoom(1.10)
+        # Fit the projected bounding box in the actual view. The same fixed
+        # zoom can crop tall deposits and narrow, side-by-side viewports.
+        camera = self.renderer.GetActiveCamera()
+        if not camera.GetParallelProjection():
+            return
+        aspect = self.renderer.GetTiledAspectRatio()
+        if not math.isfinite(aspect) or aspect <= 0:
+            return
+        camera.OrthogonalizeViewUp()
+        up = np.asarray(camera.GetViewUp())
+        right = np.cross(camera.GetDirectionOfProjection(), up)
+        spans = np.subtract(extent[1::2], extent[::2])
+        half_height = .5 * float(np.abs(up) @ spans)
+        half_width = .5 * float(np.abs(right) @ spans)
+        scale = max(half_height / .90, half_width / (.82 * aspect))
+        if math.isfinite(scale) and scale > 0:
+            camera.SetParallelScale(scale)
 
     def set_cutaway(self, enabled):
         self.cutaway = bool(enabled)

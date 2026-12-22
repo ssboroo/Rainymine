@@ -35,9 +35,11 @@ class DiskModel:
     def close(self):self.db.close()
 
     @classmethod
-    def create(cls,path,origin,counts,size,crs,grade_unit,density=None,cancel=None):
+    def create(cls,path,origin,counts,size,crs,grade_unit,density=None,cancel=None,*,_populate=None):
+        # Only the bounded, snapshot-only strata writer gets the extended limit.
+        limit = 50_000_000 if _populate is not None else 10_000_000
         finite(*origin,*size)
-        if len(origin)!=3 or len(size)!=3 or len(counts)!=3 or any(type(n)!=int or n<=0 for n in counts) or math.prod(counts)>10_000_000 or min(size)<=0:raise ValueError('Invalid grid; maximum 10 million blocks')
+        if len(origin)!=3 or len(size)!=3 or len(counts)!=3 or any(type(n)!=int or n<=0 for n in counts) or math.prod(counts)>limit or min(size)<=0:raise ValueError(f'Invalid grid; maximum {limit:,} blocks')
         if density is not None:
             finite(density)
             if density<=0:raise ValueError('Density must be positive')
@@ -55,14 +57,25 @@ class DiskModel:
             CREATE TABLE changes(revision INTEGER,block_id INTEGER,og REAL,od REAL,oz TEXT,ng REAL,nd REAL,nz TEXT,PRIMARY KEY(revision,block_id));''')
             meta={'version':1,'origin':list(origin),'counts':list(counts),'size':list(size),'crs':reference.to_string(),'grade_unit':grade_unit,'support':'axis-aligned block centres','classification':'UNCLASSIFIED'}
             db.executemany('INSERT INTO metadata VALUES(?,?)',[('model',json.dumps(meta)),('cursor','0')])
-            nx,ny,nz=counts;batch=[]
-            for i in range(math.prod(counts)):
-                if i%32768==0:
-                    if cancel and cancel():raise RuntimeError('Grid creation cancelled')
-                    if batch:db.executemany('INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?,?,?)',batch);batch=[]
-                ijk=(i%nx,(i//nx)%ny,i//(nx*ny))
-                batch.append((i,*[origin[a]+(ijk[a]+.5)*size[a] for a in range(3)],*size,None,density,None))
-            if batch:db.executemany('INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?,?,?)',batch)
+            nx, ny, nz = counts
+            total = nx * ny * nz
+            for start in range(0, total, 8192):
+                if cancel and cancel():
+                    raise RuntimeError("Grid creation cancelled")
+                ids = np.arange(start, min(start+8192, total), dtype=np.int64)
+                ijk = np.column_stack((ids % nx, (ids // nx) % ny, ids // (nx*ny)))
+                xyz = np.asarray(origin, float) + (ijk + .5) * np.asarray(size, float)
+                if not np.isfinite(xyz).all():
+                    raise ValueError("Non-finite grid coordinates")
+                attrs = (_populate(xyz) if _populate is not None
+                         else [(None, density, None)] * len(ids))
+                if len(attrs) != len(ids):
+                    raise ValueError("Incomplete grid attributes")
+                db.executemany("INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?,?,?)",
+                               ((i, *point, *size, *row) for i, (point, row)
+                                in enumerate(zip(xyz.tolist(), attrs), start)))
+            if cancel and cancel():
+                raise RuntimeError("Grid creation cancelled")
             db.commit();db.close();db=None
             with open(temp,'r+b') as stream:os.fsync(stream.fileno())
             os.replace(temp,path)
@@ -123,6 +136,8 @@ class DiskModel:
         return True
 
     def estimate_idw(self,samples,radius=100.,neighbors=12,minimum=3,power=2.,cancel=None):
+        if "strata_snapshot" in self.meta:
+            raise ValueError("Use Evaluate strata to disk to preserve rock and fault barriers.")
         finite(radius,power)
         if radius<=0 or power<=0 or type(neighbors)!=int or type(minimum)!=int or not 1<=minimum<=neighbors<=128:raise ValueError('Invalid search settings')
         values=np.asarray(samples,dtype=np.float64)
@@ -157,10 +172,19 @@ class DiskModel:
     def totals(self,cutoff=None):
         if cutoff is not None:finite(cutoff)
         where='WHERE grade>=?' if cutoff is not None else ''
-        row=self.db.execute('SELECT count(*),sum(grade IS NULL),sum(dx*dy*dz),sum(CASE WHEN density IS NULL THEN 1 ELSE 0 END),sum(dx*dy*dz*density),sum(CASE WHEN grade IS NOT NULL THEN dx*dy*dz*density END),sum(dx*dy*dz*density*grade) FROM blocks '+where,() if cutoff is None else (cutoff,)).fetchone()
-        n,unknown,volume,missing_density,tonnes,estimated_tonnes,weighted=row
+        row=self.db.execute('''SELECT count(*), sum(grade IS NULL), sum(dx*dy*dz),
+            sum(density IS NULL), sum(dx*dy*dz*density),
+            sum(CASE WHEN grade IS NOT NULL THEN dx*dy*dz*density END),
+            sum(dx*dy*dz*density*grade), sum(grade IS NOT NULL AND density IS NULL)
+            FROM blocks '''+where,() if cutoff is None else (cutoff,)).fetchone()
+        n,unknown,volume,missing_density,tonnes,estimated_tonnes,weighted,missing_mass=row
         factor=.01 if self.meta['grade_unit']=='%' else 1e-6
-        return {'blocks':n,'unestimated_blocks':unknown or 0,'volume_m3':volume or 0.,'tonnes':None if missing_density else (tonnes or 0.),'estimated_tonnes':estimated_tonnes or 0.,'contained_metal_tonnes':None if missing_density else (weighted or 0.)*factor,'grade_unit':self.meta['grade_unit'],'cutoff':cutoff,'metal_scope':'estimated blocks only','classification':'UNCLASSIFIED'}
+        return {'blocks':n,'unestimated_blocks':unknown or 0,'volume_m3':volume or 0.,
+                'tonnes':None if missing_density else (tonnes or 0.),
+                'estimated_tonnes':None if missing_mass else (estimated_tonnes or 0.),
+                'contained_metal_tonnes':None if missing_mass else (weighted or 0.)*factor,
+                'grade_unit':self.meta['grade_unit'],'cutoff':cutoff,
+                'metal_scope':'estimated blocks only','classification':'UNCLASSIFIED'}
 
     def preview(self,maximum=100000):
         if type(maximum)!=int or not 1<=maximum<=250000:raise ValueError('Invalid preview size')
