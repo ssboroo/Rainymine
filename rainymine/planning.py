@@ -1,6 +1,7 @@
 """Exploratory design primitives and feasible capacity scheduling, not pit optimization."""
 import math
 from .core import finite
+from .block_schedule import block_tasks as tasks_from_blocks
 from .geometry import validate_polygon
 
 def pit_benches(center,bottom_radius,bottom_z,bench_height,benches,face_angle,berm,segments=64):
@@ -32,30 +33,44 @@ def underground_drive(start,end,width,height):
     faces=[f for a,b,c,d in quads for f in ([a,b,c],[a,c,d])]
     return {'name':'Далд уурхай • шулуун малталт prototype','vertices':vertices,'faces':faces,'role':'drive'}, {'length_m':math.dist(start,end),'gradient_percent':(end[2]-start[2])/horizontal*100,'support_ventilation_geotech_checked':False}
 
-def schedule(tasks,mining_capacity,processing_capacity,periods):
+def schedule(tasks,mining_capacity,processing_capacity,periods,cancel=None):
     """Greedy ready-set heuristic with strict previous-period precedence.
     Tasks are indivisible. Capacity violations never become silent partial tasks.
     """
     finite(mining_capacity,processing_capacity)
-    if min(mining_capacity,processing_capacity)<=0 or not 1<=periods<=1200:raise ValueError('Capacity/periods буруу.')
+    if min(mining_capacity,processing_capacity)<=0 or type(periods) is not int or not 1<=periods<=1200:raise ValueError('Capacity/periods буруу.')
     ids={t['id'] for t in tasks}
     if len(ids)!=len(tasks):raise ValueError('Task ID давхардсан.')
     for t in tasks:
         finite(t['tonnes'],t['process_tonnes'],t['value'])
         if t['tonnes']<=0 or not 0<=t['process_tonnes']<=t['tonnes'] or not set(t.get('predecessors',[]))<=ids or t['id'] in t.get('predecessors',[]):raise ValueError('Task тоо/precedence буруу.')
     # Topological cycle check independent from capacity infeasibility.
-    checked=set()
-    while len(checked)<len(tasks):
-        ready=[t['id'] for t in tasks if t['id'] not in checked and set(t.get('predecessors',[]))<=checked]
-        if not ready:raise ValueError('Precedence циклтэй байна.')
-        checked.update(ready)
+    children = {key: [] for key in ids}
+    degree = {}
+    for task in tasks:
+        predecessors = set(task.get('predecessors', []))
+        degree[task['id']] = len(predecessors)
+        for parent in predecessors:
+            children[parent].append(task['id'])
+    ready = [key for key in ids if degree[key] == 0]
+    visited = 0
+    while ready:
+        visited += 1
+        for child in children[ready.pop()]:
+            degree[child] -= 1
+            if not degree[child]:
+                ready.append(child)
+    if visited != len(tasks):
+        raise ValueError('Precedence циклтэй байна.')
     completed=set();rows=[];pending=list(tasks)
     for period in range(1,periods+1):
+        if cancel and cancel():raise RuntimeError("Schedule cancelled")
         available=[t for t in pending if set(t.get('predecessors',[]))<=completed];available.sort(key=lambda t:(-t['value']/t['tonnes'],t['id']))
         mined=processed=0.;chosen=[]
         for t in available:
             if mined+t['tonnes']<=mining_capacity+1e-9 and processed+t['process_tonnes']<=processing_capacity+1e-9:
                 mined+=t['tonnes'];processed+=t['process_tonnes'];chosen.append(t);rows.append({'period':period,**t})
+        if not chosen:break
         completed.update(t['id'] for t in chosen);pending=[t for t in pending if t['id'] not in completed]
         if not pending:break
     reasons=[]
@@ -63,22 +78,6 @@ def schedule(tasks,mining_capacity,processing_capacity,periods):
         reason='capacity_per_task' if t['tonnes']>mining_capacity or t['process_tonnes']>processing_capacity else 'horizon_or_precedence'
         reasons.append({'id':t['id'],'reason':reason})
     return {'rows':rows,'unscheduled':reasons,'feasible_complete':not pending,'algorithm':'greedy value-per-tonne heuristic; not global optimization','mining_capacity':mining_capacity,'processing_capacity':processing_capacity,'periods':periods}
-
-def tasks_from_blocks(model,density,cutoff):
-    finite(density,cutoff)
-    if density<=0 or cutoff<0:raise ValueError('Density/cutoff буруу.')
-    if model.get('subblock_levels',0):raise ValueError('Sub-block precedence хараахан дэмжихгүй. Parent grid ашиглана уу.')
-    from .spatial import model_basis
-    import numpy as np
-    if not np.allclose(model_basis(model),np.eye(3),atol=1e-10):
-        raise ValueError('Эргэлттэй grid-д vertical precedence хараахан дэмжихгүй. World-axis model ашиглана уу.')
-    blocks=model['blocks'];lookup={(b['i'],b['j'],b['k']):str(i) for i,b in enumerate(blocks)};result=[]
-    for i,b in enumerate(blocks):
-        tonnes=b['dx']*b['dy']*b['dz']*density;grade=b.get('grade');ore=grade is not None and grade>=cutoff
-        above=lookup.get((b['i'],b['j'],b['k']+1))
-        result.append({'id':str(i),'tonnes':tonnes,'process_tonnes':tonnes if ore else 0.,'value':tonnes*grade if ore else 0.,'predecessors':[above] if above else []})
-    return result
-
 
 def haul_route(points,width,max_gradient_percent=10.):
     """Validate a straight-segment centreline, not a road alignment design."""
@@ -165,6 +164,8 @@ def economic_tasks(model,density,cutoff,grade_unit,metal_price_per_t,mining_cost
         raise ValueError('Economic units / costs / recovery буруу.')
     tasks=tasks_from_blocks(model,density,cutoff);factor=.01 if grade_unit=='%' else 1e-6
     for task,block in zip(tasks,model['blocks']):
+        if (block.get('grade') or 0) * factor > 1:
+            raise ValueError('Grade exceeds 100% metal')
         revenue=task['process_tonnes']*(block.get('grade') or 0)*factor*metal_price_per_t*recovery
         task['value']=revenue-task['tonnes']*(mining_cost_per_t+haul_cost_per_t)-task['process_tonnes']*processing_cost_per_t
     return tasks

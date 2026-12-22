@@ -284,6 +284,12 @@ class UiLocalizer(QObject):
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Show and isinstance(obj, QWidget):
             self.apply(obj)
+            from PySide6.QtWidgets import QDialog
+            if isinstance(obj, QDialog) and obj.screen():
+                available = obj.screen().availableGeometry().adjusted(12, 32, -12, -16)
+                if available.isValid() and (obj.size().width() > available.width() or obj.size().height() > available.height()):
+                    obj.resize(obj.size().boundedTo(available.size()))
+                    obj.move(available.center() - obj.rect().center())
         return False
 
     def property_text(self, obj, getter, setter, key):
@@ -404,3 +410,31 @@ CATALOG.update({'Программд ажил гүйцэтгэх':'Execute applic
 CATALOG['AI композитын хүснэгт']='AI composite table'
 
 CATALOG.update({'Дүрслэлийн хяналт':'Render controls','Render тохиргоо':'Render settings','Камер хадгалах':'Save camera','Камер сэргээх':'Restore camera','3D clipping box':'3D clipping box','Render хэмжилт':'Measure rendering'})
+
+CATALOG.update({
+    "Интерфэйсийн хэмжээ": "Interface scale", "Хуваарийн тайлан": "Schedule report",
+    "Хольцын хуваарь": "Blend schedule", "Үеийн баланс": "Period balance",
+    "Блокууд": "Blocks", "Хуваарилаагүй": "Unscheduled", "Тооцооны нөхцөл": "Assumptions",
+    "Эхлээд хуваарь тооцно уу.": "Run a schedule first.",
+    "Эхлээд блок загвар үүсгэнэ үү.": "Create a block model first.",
+    "Орлуулах нягт т/м³": "Fallback density t/m³", "Олборлох тонн / үе": "Mining tonnes / period",
+    "Боловсруулах тонн / үе": "Processing tonnes / period", "Үеийн тоо": "Periods",
+    "Үе": "Period", "Олборлолт (т)": "Mined (t)", "Боловсруулах (т)": "Feed (t)",
+    "Заагаас доош (т)": "Below cutoff (t)", "Үнэлээгүй (т)": "Unestimated (t)",
+    "Хуваарилаагүй (т)": "Unscheduled (t)", "Тэжээлийн агуулга": "Feed grade",
+    "Нэгж": "Unit", "Металл (т)": "Contained metal (t)", "Блокийн ID": "Block ID",
+    "Тонн": "Tonnes", "Орлуулсан эсэх": "Fallback used", "Утга": "Value", "Өмнөх ID": "Predecessors",
+    "Шалтгаан": "Reason", "Параметр": "Parameter", "CSV экспорт": "Export CSV",
+    "Босоо дараалал. Үнэлээгүй блокийг боловсруулахгүй. Налуу, овоолго, тээврийн сүлжээг тусад нь шалгана.":
+        "Vertical precedence. Unestimated blocks are excluded from feed. Check slopes, stockpiles and haul networks separately.",
+})
+
+CATALOG.update({
+    'Бүх цэс':'All menus', 'Жишээ ажиллуулах':'Run example', 'Хэрэгсэл':'Tools',
+    'Шинжилгээ / SRS':'Analysis / SRS', 'Мэргэжлийн хэрэгсэл':'Professional tools',
+    'Цооног':'Hole', 'X / Зүүн, м':'X / Easting, m', 'Y / Хойд, м':'Y / Northing, m',
+    'Z / Өндөр, м':'Z / Elevation, m', 'Гүн, м':'Depth, m', 'Азимут, °':'Azimuth, °',
+    'Налуу, °':'Dip, °', 'Сургалтын / туршилтын хувилбар':'Training / preview build',
+    'Зохиомол локал метрийн систем — бодит орд биш':'Synthetic local metre grid',
+    'Локал метр':'Local metres'
+})

@@ -247,6 +247,25 @@ def verify_professional_ui(window):
     import numpy as np
     from PySide6.QtWidgets import QApplication
     from .large_view import LargePreviewFactory
+    from .ribbon import RibbonButton
+    from .workflow import training_project
+    from .schedule_ui import ScheduleDialog
+    for index in range(window.ribbon.count()):
+        commands = window.ribbon.widget(index).findChildren(RibbonButton)
+        assert commands and all(b.property("iconKind") and not b.icon().isNull() for b in commands)
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "Давхарга ба хуваарь.rmine"
+        save_project(path, training_project())
+        plan = load_project(path).workspace["schedule"]
+        assert len(plan["rows"]) == 40 and not plan["unscheduled"]
+        assert sum(r["mined_t"] for r in plan["period_balance"]) == 38000
+        assert sum(r["feed_t"] for r in plan["period_balance"]) == 12000
+        report = ScheduleDialog(window, plan)
+        report.show()
+        QApplication.processEvents()
+        assert report.tabs.widget(0).model().rowCount() == 8
+        report.close()
+        report.deleteLater()
     payload={'kind':'blocks','xyz':np.array([[500000.,5300000.,1400.],[500020.,5300000.,1400.]]),
              'sizes':np.array([[10.,10.,10.],[10.,10.,10.]]),'grade':np.array([1.,2.]),
              'source_index':np.array([100,200],dtype=np.int64),'source_points':2,'matched_before_sampling':2,

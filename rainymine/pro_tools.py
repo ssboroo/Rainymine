@@ -430,15 +430,17 @@ class ProTools(FoundationTools):
         model=deepcopy(self.project.workspace.get('block_model'))
         if not model:raise ValueError('Блок загвар алга.')
         unit=self.project.grade_unit
-        settings=self.params('Олборлолт + same-period feed blend — stockpile байхгүй',{'Density':2.7,'Cutoff':.5,'Metal price / tonne':1000,'Recovery':.9,'Mining cost / tonne':3,'Processing cost / tonne':12,'Haul cost / tonne':1,'Mining tonnes / period':100000,'Processing tonnes / period':50000,'Periods':4,'Minimum feed grade':.5,'Maximum feed grade':2,'Discount':.05,'Seconds':20})
+        settings=self.params('Олборлолт + same-period feed blend — stockpile байхгүй',{'Орлуулах нягт т/м³':2.7,'Cutoff':.5,'Metal price / tonne':1000,'Recovery':.9,'Mining cost / tonne':3,'Processing cost / tonne':12,'Haul cost / tonne':1,'Mining tonnes / period':100000,'Processing tonnes / period':50000,'Periods':4,'Minimum feed grade':.5,'Maximum feed grade':2,'Discount':.05,'Seconds':20})
         if settings:
             def work(cancel):
-                tasks=economic_tasks(model,float(settings['Density']),float(settings['Cutoff']),unit,*[float(settings[k]) for k in ('Metal price / tonne','Mining cost / tonne','Processing cost / tonne','Recovery','Haul cost / tonne')])
-                for task in tasks:
-                    task['grade']=model['blocks'][int(task['id'])].get('grade') or 0.
-                return blend_schedule(tasks,float(settings['Mining tonnes / period']),float(settings['Processing tonnes / period']),int(settings['Periods']),float(settings['Minimum feed grade']),float(settings['Maximum feed grade']),float(settings['Discount']),float(settings['Seconds']))
+                tasks=economic_tasks(model,float(settings['Орлуулах нягт т/м³']),float(settings['Cutoff']),unit,*[float(settings[k]) for k in ('Metal price / tonne','Mining cost / tonne','Processing cost / tonne','Recovery','Haul cost / tonne')])
+                from .block_schedule import reconcile
+                result = blend_schedule(tasks,float(settings['Mining tonnes / period']),float(settings['Processing tonnes / period']),int(settings['Periods']),float(settings['Minimum feed grade']),float(settings['Maximum feed grade']),float(settings['Discount']),float(settings['Seconds']))
+                result["assumptions"] = settings
+                return reconcile(result, tasks, unit, model, int(settings["Periods"]),
+                                 float(settings["Mining tonnes / period"]), float(settings["Processing tonnes / period"]))
             def apply(report):
-                p=deepcopy(self.project);p.workspace['joint_blend_schedule']=report;self.commit(p);self.show_rows('Period feed and capacity',report['periods'])
+                self.save_plan('joint_blend_schedule', report)
             self.launch_task('Joint scheduling MILP…',work,apply)
 
     def lidar_preview(self):

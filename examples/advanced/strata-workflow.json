@@ -48,6 +48,16 @@
           "power": 2
         }
       }
+    },
+    {
+      "tool": "capacity_schedule",
+      "params": {
+        "density": 2.7,
+        "cutoff": 5,
+        "mining": 20000,
+        "processing": 12000,
+        "periods": 8
+      }
     }
   ]
 }

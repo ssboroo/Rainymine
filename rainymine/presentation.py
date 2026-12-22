@@ -22,9 +22,10 @@ class CommandPalette(QDialog):
         self.filter('');self.search.setFocus()
     def filter(self,text):
         self.results.clear()
-        for i,(title,callback,enabled) in enumerate(self.entries):
+        for i,(title,callback,enabled,*icons) in enumerate(self.entries):
             if enabled and text.casefold() in title.casefold():
-                item=QListWidgetItem(title);item.setData(Qt.ItemDataRole.UserRole,i);self.results.addItem(item)
+                glyph = icons[0] if icons and not icons[0].isNull() else semantic_icon(title, icon('workflow'))
+                item=QListWidgetItem(glyph,title);item.setData(Qt.ItemDataRole.UserRole,i);self.results.addItem(item)
         if self.results.count():self.results.setCurrentRow(0)
     def launch(self,*args):
         item=self.results.currentItem()

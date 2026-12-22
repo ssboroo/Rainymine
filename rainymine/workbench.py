@@ -19,7 +19,7 @@ from .core import Project,Lithology,finite,write_records,atomic_write
 from .data_tools import History,SCHEMAS,save_mapping_profile,mapping_profile,csv_preview,mapped_import,rows_to_values,parse_cell,transform_project,qaqc_assays,evaluate_controls
 from .geometry import read_obj,write_obj,read_dxf,write_dxf,mesh_report,constrained_tin,validate_polygon
 from .estimation import estimate_model,sample_support,cross_validate,experimental_variogram,fit_variogram,tonnage_grade
-from .planning import pit_benches,underground_drive,schedule,tasks_from_blocks,haul_route,haul_capacity,optimize_schedule,economic_tasks
+from .planning import pit_benches,underground_drive,haul_route,haul_capacity,optimize_schedule,economic_tasks
 from .domains import fault_patch
 from .benchmark import compare_reference
 
@@ -191,7 +191,7 @@ class Workbench(Window):
         name,ok=QInputDialog.getItem(self,title,'Сонгоно уу:',items,0,False);return items.index(name) if ok else None
     def params(self,title,defaults):
         dlg=QDialog(self);dlg.setWindowTitle(title);dlg.resize(660,640);layout=QVBoxLayout(dlg)
-        scroll=QScrollArea();scroll.setWidgetResizable(True);content=QWidget();form=QFormLayout(content);scroll.setWidget(content);layout.addWidget(scroll);inputs={}
+        scroll=QScrollArea();scroll.setWidgetResizable(True);content=QWidget();form=QFormLayout(content);form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows);scroll.setWidget(content);layout.addWidget(scroll);inputs={}
         for name,value in defaults.items():
             if isinstance(value,list):w=QComboBox();w.addItems(value)
             else:w=QLineEdit(str(value))
@@ -444,16 +444,48 @@ class Workbench(Window):
             mesh,report=underground_drive([float(f['Start '+a]) for a in 'XYZ'],[float(f['End '+a]) for a in 'XYZ'],float(f['Width']),float(f['Height']));p=deepcopy(self.project);p.workspace.setdefault('meshes',[]).append(mesh);p.workspace.setdefault('design_reports',[]).append(report);self.commit(p)
         self.guard(run)
     def schedule_dialog(self):
+        from .block_schedule import capacity_plan
+        from .i18n import tr
         def run():
-            model=self.project.workspace.get('block_model')
-            if not model:raise ValueError('Эхлээд блок модель үүсгэнэ үү.')
-            f=self.params('Capacity schedule — heuristic',{'Density t/m³':2.7,'Cutoff':.5,'Mining tonnes/period':1000000,'Processing tonnes/period':500000,'Periods':24})
-            if not f:return
-            result=schedule(tasks_from_blocks(model,float(f['Density t/m³']),float(f['Cutoff'])),float(f['Mining tonnes/period']),float(f['Processing tonnes/period']),int(f['Periods']));p=deepcopy(self.project);p.workspace['schedule']=result;self.commit(p)
-            QMessageBox.information(self,'Schedule',f"Төлөвлөсөн: {len(result['rows'])}; төлөвлөгдөөгүй: {len(result['unscheduled'])}.\nGreedy heuristic; global optimization, налуугийн өргөтгөсөн precedence, haulage/stockpile хараахан байхгүй.")
-            self.show_rows('Capacity schedule',result['rows'])
-            if result['unscheduled']:self.show_rows('Төлөвлөгдөөгүй task / шалтгаан',result['unscheduled'])
+            model = self.project.workspace.get('block_model')
+            if not model:
+                raise ValueError(tr('Эхлээд блок загвар үүсгэнэ үү.'))
+            labels = ['Орлуулах нягт т/м³', 'Заагийн агуулга', 'Олборлох тонн / үе',
+                      'Боловсруулах тонн / үе', 'Үеийн тоо']
+            fields = self.params(tr('Хүчин чадлын хуваарь'), dict(zip(labels, [2.7, .5, 1000000, 500000, 24])))
+            if not fields:
+                return
+            density, cutoff, mining, processing = [float(fields[k]) for k in labels[:4]]
+            count = int(fields[labels[-1]])
+            model = deepcopy(model)
+            unit = self.project.grade_unit
+            def work(cancel):
+                return capacity_plan(model, unit, density=density, cutoff=cutoff, mining=mining,
+                                     processing=processing, periods=count, cancel=cancel)
+            self.launch_task(tr('Хүчин чадлын хуваарь'), work, lambda r:self.save_plan('schedule', r))
         self.guard(run)
+
+    def save_plan(self, key, plan):
+        from .core import project_text
+        from .schedule_ui import show_plan
+        candidate = deepcopy(self.project)
+        candidate.workspace[key] = plan
+        project_text(candidate)
+        self.commit(candidate)
+        show_plan(self, plan)
+
+    def review_plan(self):
+        from .schedule_ui import show_plan
+        from .i18n import tr
+        plans = [(tr(title), self.project.workspace.get(key)) for title, key in
+                 [('Хүчин чадлын хуваарь', 'schedule'), ('MILP', 'optimization'),
+                  ('Хольцын хуваарь', 'joint_blend_schedule')]]
+        available = [(title, r) for title, r in plans if r and 'period_balance' in r]
+        if not available:
+            raise ValueError(tr('Эхлээд хуваарь тооцно уу.'))
+        i = 0 if len(available) == 1 else self.choose(tr('Хуваарийн тайлан'), [k for k, _ in available])
+        if i is not None:
+            show_plan(self, available[i][1])
 
     def add_fault(self):
         def run():
@@ -480,18 +512,19 @@ class Workbench(Window):
     def schedule_milp_dialog(self):
         def run():
             model=self.project.workspace.get('block_model')
-            if not model:raise ValueError('Эхлээд world-axis parent model үүсгэнэ үү.')
-            f=self.params('Economic MILP — optional tasks / precedence',{'Density t/m³':2.7,'Cutoff':.5,'Metal price / tonne metal':8000,'Mining cost / tonne rock':3,'Processing cost / tonne ore':8,'Haul cost / tonne rock':1,'Recovery':.9,'Mining tonnes/period':1000000,'Processing tonnes/period':500000,'Periods':12,'Discount per period':.01,'Solver seconds':10})
+            if not model:raise ValueError('Эхлээд блок загвар үүсгэнэ үү.')
+            f=self.params('Economic MILP — vertical precedence',{'Орлуулах нягт т/м³':2.7,'Cutoff':.5,'Metal price / tonne metal':8000,'Mining cost / tonne rock':3,'Processing cost / tonne ore':8,'Haul cost / tonne rock':1,'Recovery':.9,'Mining tonnes/period':1000000,'Processing tonnes/period':500000,'Periods':12,'Discount per period':.01,'Solver seconds':10})
             if not f:return
             model=deepcopy(model);unit=self.project.grade_unit
             def work(cancel):
-                tasks=economic_tasks(model,float(f['Density t/m³']),float(f['Cutoff']),unit,float(f['Metal price / tonne metal']),float(f['Mining cost / tonne rock']),float(f['Processing cost / tonne ore']),float(f['Recovery']),float(f['Haul cost / tonne rock']))
+                tasks=economic_tasks(model,float(f['Орлуулах нягт т/м³']),float(f['Cutoff']),unit,float(f['Metal price / tonne metal']),float(f['Mining cost / tonne rock']),float(f['Processing cost / tonne ore']),float(f['Recovery']),float(f['Haul cost / tonne rock']))
                 result=optimize_schedule(tasks,float(f['Mining tonnes/period']),float(f['Processing tonnes/period']),int(f['Periods']),float(f['Discount per period']),float(f['Solver seconds']))
-                result['assumptions']=f;result['grade_unit']=unit;result['model_run_sha256']=model.get('run_sha256')
-                return result
+                from .block_schedule import reconcile
+                result['assumptions'] = f
+                return reconcile(result, tasks, unit, model, int(f['Periods']),
+                                 float(f['Mining tonnes/period']), float(f['Processing tonnes/period']))
             def apply(result):
-                p=deepcopy(self.project);p.workspace['optimization']=result;self.commit(p)
-                QMessageBox.information(self,'MILP үр дүн',json.dumps({k:v for k,v in result.items() if k not in ('rows','unscheduled','assumptions')},ensure_ascii=False,indent=2));self.show_rows('MILP schedule',result['rows'])
+                self.save_plan('optimization', result)
             self.launch_task('MILP хуваарь…',work,apply)
         self.guard(run)
 

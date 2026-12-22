@@ -220,3 +220,46 @@ QScrollBar::handle {background:#c7d3dc;}
 """
 
 THEME += "QTabWidget#projectPages QTabBar::tab {padding:7px 7px;}"
+
+# Common focus, contrast and hit areas for desktop panels and child dialogs.
+THEME += """
+QToolBar#masthead, QWidget#mastheadPanel {background:#102e43;border:0;}
+QLabel#wordmark {color:#ffffff;font-size:18px;font-weight:700;}
+QLabel#projectTitle {color:#e4eff3;font-size:13px;}
+QLabel#offlineBadge {color:#aff5e2;background:#1c4e59;padding:6px 10px;font-size:11px;}
+QPushButton#commandSearch {color:#203d51;background:#f4f8fa;}
+QTabBar::tab:selected {color:#00676c;border-bottom:3px solid #008783;}
+QGroupBox#ribbonGroup::title {color:#465f70;font-weight:600;font-size:12px;padding:1px 4px;}
+QToolButton#ribbonCommand:hover {background:#e5f3f5;border:1px solid #afd0d5;}
+QToolButton#ribbonCommand:pressed {background:#cce9e9;border:1px solid #087d82;}
+QToolButton#ribbonCommand:focus, QToolButton:focus, QPushButton:focus,
+QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+QPlainTextEdit:focus, QTextEdit:focus {border:2px solid #007579;}
+QToolButton:checked {background:#d6f2ed;border-color:#37928b;color:#005b5c;}
+QWidget#viewportToolbar QToolButton {border-radius:5px;padding:4px 5px;font-weight:600;}
+QToolButton#menuIndex {padding:2px 8px 2px 2px;background:#edf3f6;}
+QToolButton#menuIndex:hover {background:#cde8e8;}
+QTreeWidget::item:selected,QTableView::item:selected,QListWidget::item:selected {
+    background:#cdeae7;color:#112f40;
+}
+QHeaderView::section {font-size:12px;font-weight:600;background:#edf3f6;color:#344f63;}
+QLabel#scheduleSummary {background:#e0f3ef;color:#134c49;font-weight:600;padding:12px;}
+QStatusBar {color:#425b70;}
+QScrollBar::handle {background:#98adba;}
+QScrollBar::handle:hover {background:#5b8394;}
+QScrollBar:vertical {width:13px;}
+QScrollBar:horizontal {height:13px;}
+QDockWidget::title {background:#edf3f6;color:#213e50;font-weight:600;}
+QSplitter::handle {background:#d9e6eb;}
+QSplitter::handle:hover {background:#279797;}
+"""
+
+INTERFACE_SCALES = (90, 100, 115, 130)
+
+
+def interface_theme(scale):
+    """Scale text in logical pixels. Qt applies display DPR independently."""
+    import re
+    def adjust(match):
+        return "font-size:" + str(max(11, round(int(match[1])*scale/100))) + "px"
+    return re.sub(r"font-size:\s*(\d+)px", adjust, THEME)
