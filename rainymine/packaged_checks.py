@@ -11,7 +11,10 @@ from .benchmark import compare_reference
 def verify_licensing():
     # Ephemeral test key only: never trusted by the application's public registry.
     import base64
+    import hashlib
     import json
+    import re
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives import serialization
     from .licensing import LicenseManager, StateStore, TRIAL_SECONDS, canonical
@@ -21,6 +24,16 @@ def verify_licensing():
     public = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     now = [1800000000]
     with TemporaryDirectory() as folder:
+        # Load the same registry that the installed app will use. Do not
+        # activate a trial or touch the real user's license or registry.
+        shipped = LicenseManager(StateStore(Path(folder)/'bundled', False),
+                                 device='smoke-device', clock=lambda: now[0])
+        assert shipped.keys and 'smoke' not in shipped.keys
+        for name, encoded in shipped.keys.items():
+            raw = base64.b64decode(encoded, validate=True)
+            Ed25519PublicKey.from_public_bytes(raw)
+            if re.fullmatch(r'rainy-[0-9a-f]{20}', name):
+                assert name == 'rainy-' + hashlib.sha256(raw).hexdigest()[:20]
         manager = LicenseManager(StateStore(Path(folder), False), {'smoke': base64.b64encode(public).decode()}, 'smoke-device', lambda: now[0])
         assert manager.status().kind == 'not_started'
         assert manager.status(True).allowed
@@ -34,6 +47,12 @@ def verify_licensing():
         payload = {'schema': 1, 'product': 'RAINYMINE', 'key_id': 'smoke', 'license_id': 'packaged-smoke', 'customer': 'Smoke', 'device_id': manager.device, 'not_before': now[0], 'expires_at': now[0] + 86400}
         path = Path(folder) / 'smoke.rainylic'
         path.write_text(json.dumps({'payload': payload, 'signature': base64.b64encode(private.sign(canonical(payload))).decode()}))
+        try:
+            shipped.activate(path)
+        except ValueError:
+            assert shipped.status().kind == 'not_started'
+        else:
+            raise AssertionError('Bundled registry trusted an ephemeral test license')
         assert manager.activate(path).kind == 'licensed'
         assert manager.status().allowed
 

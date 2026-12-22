@@ -1,3 +1,5 @@
 # Preserve the pinned upstream source verbatim, including its original whitespace.
 native/rainymine_core/vendor/mineflow/mineflow.cpp -whitespace
 native/rainymine_core/vendor/mineflow/mineflow.h -whitespace
+# Keep the public registry digest identical in source, Windows and release checks.
+assets/license-public-keys.json text eol=lf
