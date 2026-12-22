@@ -3,7 +3,7 @@ from copy import deepcopy
 from .estimation import estimate_model,sample_support
 from .geostat_tools import cap_analysis,cell_decluster,propose_classes
 
-TOOLS={'validate','composite','estimate','cap_analysis','decluster','classification_proposal','contact_rbf','report'}
+TOOLS={'validate','composite','estimate','cap_analysis','decluster','classification_proposal','contact_rbf','logged_strata','report'}
 
 
 def validate_recipe(recipe):
@@ -24,8 +24,13 @@ def run_workflow(project,recipe,report_destination=None,cancel=None,progress=Non
         if tool=='validate':candidate.validate();result={'valid':True}
         elif tool=='composite':result={'samples':len(sample_support(candidate,**p))}
         elif tool=='estimate':
+            from .strata_model import sync_strata
             if set(p)-{'bounds','size','params','domain'}:raise ValueError('Unsupported estimate parameters')
             model=estimate_model(candidate,**p,cancel=cancel);candidate.workspace['block_model']=model;result={'blocks':len(model['blocks'])}
+            sync_strata(candidate)
+        elif tool=='logged_strata':
+            from .strata_model import build_strata
+            candidate,result=build_strata(candidate,p,cancel=cancel)
         elif tool=='cap_analysis':
             result=cap_analysis(sample_support(candidate,p.pop('composite_length',5)),**p)
         elif tool=='decluster':

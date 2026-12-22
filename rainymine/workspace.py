@@ -18,6 +18,7 @@ from .ribbon import RibbonButton
 from .ebmz_ui import EbmzTools
 from .v2_ui import V2Tools
 from .product_tools import ProductTools
+from .strata_ui import StrataTools
 
 
 class BlockTableModel(QAbstractTableModel):
@@ -89,7 +90,7 @@ from .srs_ui import SrsTools
 from .pro_tools import ProTools
 
 
-class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, AdvancedWorkbench):
+class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, AdvancedWorkbench):
     def __init__(self):
         self._workspace_ready = False
         self.labels_visible = False
@@ -407,6 +408,7 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.ribbon.tabBar().setUsesScrollButtons(True)
         self.ribbon.tabBar().setExpanding(False)
         self.build_product_ribbon();self.build_render_controls()
+        self.build_strata_ribbon()
         self.fit_ribbon_height()
 
     def focus_search(self):
@@ -485,6 +487,9 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
         self.layer_selected(self.layer_list.currentItem())
 
     def refresh(self):
+        if self.project.workspace.get("linked_strata"):
+            from .strata_model import sync_strata
+            sync_strata(self.project)
         super().refresh()
         if self._workspace_ready:
             self.refresh_workspace()
@@ -498,6 +503,8 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
             for value in self.inspector_values.values():value.setText('—')
             self.selection_hint.show()
         self.workspace_title.setText(tr(f'{len(blocks):,} блок'))
+        if self.project.workspace.get("linked_strata", {}).get("state") == "inputs_changed":
+            self.workspace_title.setText(tr("Өгөгдөл өөрчлөгдсөн · Давхарга шинэчлэх"))
         self.brand_project.setText(self.project.name)
         self.brand_project.setToolTip(self.project.name)
         self.update_labels()
@@ -873,7 +880,8 @@ class WorkspaceWorkbench(ProductTools, EbmzTools, V2Tools, ProTools, SrsTools, A
             self.project_summary.setText(f'{self.project.name}\n\n{len(self.project.collars):,} drillholes\n{len(self.project.assays):,} assays\n{len(blocks):,} blocks\n\nCRS: {self.project.crs_code or "Local metres"}\nGrade unit: {self.project.grade_unit}\n\nProject data stays local and is never passed to the assistant model.\n\nRAINY STUDIO · 90220101')
         for scene in (self.scene,self.secondary):
             if scene:
-                scene.legend.SetTitle(('Grade ' if code=='en' else 'Агуулга ')+self.project.grade_unit)
+                scene.legend.SetTitle(tr("Литологи") if scene.mode=="lithology"
+                                      else ('Grade ' if code=='en' else 'Агуулга ')+self.project.grade_unit)
                 scene.window.Render()
 
     def apply_view_preferences(self):

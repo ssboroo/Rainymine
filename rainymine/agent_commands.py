@@ -68,6 +68,8 @@ def execute_plan(project,plan,command_id=None,cancel=None,progress=None):
             result={'samples':len(samples),'length_m':length,'source_assays_unchanged':True}
         elif tool=='estimate_blocks':
             model=candidate.workspace.get('block_model') or {}
+            if model.get("strata_id"):
+                raise ValueError("Use the linked strata rebuild to preserve rock and fault barriers.")
             if not all(k in model for k in ('bounds','size','params')):raise ValueError('Configure a block extent, size and estimation/search parameters in the application first')
             params=deepcopy(model['params']);params['method']=p['method']
             if p['method'] in ('kriging','simple_kriging') and not all(k in params for k in ('nugget','partial_sill','range_m')):raise ValueError('Configure and review variogram nugget, partial_sill and range_m first')

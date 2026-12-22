@@ -353,6 +353,16 @@ CATALOG.update({'Тоо':'Count','Эзлэхүүн (м³)':'Volume (m³)','Тө�
 
 CATALOG.update({
     'Мэргэжлийн баталгаажуулалт':'Professional validation',
+    'Давхаргын загвар':'Stratigraphy',
+    'Өрөмдлөгөөс давхарга үүсгэх':'Build from drillholes',
+    'Давхарга шинэчлэх':'Rebuild strata',
+    'Давхаргын биет үүсгэх':'Build strata solids',
+    'Заагийн хяналт':'Validate contacts',
+    'Огтлол ба тайлан':'Sections and results',
+    'Цооног төлөвлөх':'Plan drillhole',
+    'Домэйнээр тонн тооцох':'Tonnage by domain',
+    'Өгөгдөл өөрчлөгдсөн · Давхарга шинэчлэх':'Inputs changed · Rebuild strata',
+    'Эхлээд давхаргын загвараа шинэчилнэ үү.':'Rebuild the linked strata model first.',
     'Геологийн материал':'Geological material',
     'CP харьцуулалтын багц…':'CP comparison pack…',
     'Том CSV → дискэн блок сан…':'Large CSV → disk block store…',

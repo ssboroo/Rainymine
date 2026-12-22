@@ -42,6 +42,7 @@ def verify(project):
     verify_licensing()
     verify_native_kernels()
     verify_foundations()
+    verify_linked_strata()
     from .cad import boolean_mesh
     from .mine_design import spiral_ramp,drill_ring
     from .formats import las_preview,read_dem
@@ -199,6 +200,26 @@ def verify_foundations():
     assert abs(ledger['metal_balance_error_t'])<1e-10
     restored=restore_planar_slip([[1,0,20]],[dict(point=[0,0,0],normal=[1,0,0],slip=[0,0,10])])
     assert restored[0,2]==10
+
+
+def verify_linked_strata():
+    """Check SciPy triangulation, clipped solids and planned-hole picks in the EXE."""
+    from .core import Lithology
+    from .strata_analysis import predict_hole
+    from .strata_model import build_strata
+    from .strata_solids import build_solids
+    sample = Project()
+    for i, (x, y) in enumerate(((0, 0), (10, 0), (0, 10), (10, 10))):
+        name = str(i)
+        sample.collars.append(Collar(name, x, y, 10, 10))
+        sample.lithology.extend([Lithology(name, 0, 4, "A"), Lithology(name, 4, 10, "B")])
+    model, _ = build_strata(sample, dict(order=["A", "B"], bounds=[0, 0, 0, 10, 10, 10],
+                                          size=[5, 5, 2]))
+    solid, rows = build_solids(model)
+    assert abs(rows[0]["solid_m3"]-400) < 1e-7
+    assert abs(rows[1]["solid_m3"]-600) < 1e-7
+    intervals = predict_hole(solid, Collar("plan", 5, 5, 10, 10))
+    assert len(intervals) == 2 and abs(intervals[0]["to_m"]-4) < 1e-7
 
 
 def verify_professional_ui(window):

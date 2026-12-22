@@ -372,7 +372,8 @@ def main(app=None,splash=None):
                 window.project.workspace.setdefault('meshes',[]).extend(meshes)
                 window.refresh()
                 assert window.scene.sources['mesh_0'].GetNumberOfCells()>0
-                assert window.ribbon.count()==6
+                assert window.ribbon.count()==10
+                assert 'Өрөмдлөгөөс давхарга үүсгэх' in window.tool_catalog
                 assert len(window.tool_catalog)>=50
                 if args.language=='en':
                     assert window.ribbon.tabText(0)=='Project'

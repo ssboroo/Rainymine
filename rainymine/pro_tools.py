@@ -163,6 +163,8 @@ class ProTools(FoundationTools):
 
 
     def add_mesh(self,mesh,report=None):
+        if mesh.pop("strata_id", None):
+            mesh["role"] = "derived_copy"
         p=deepcopy(self.project);p.workspace.setdefault('meshes',[]).append(mesh)
         if report is not None:p.workspace.setdefault('engineering_runs',[]).append({'tool':mesh['name'],'report':report})
         self.commit(p)
@@ -199,6 +201,8 @@ class ProTools(FoundationTools):
         settings=self.params('Төвийг тойрсон affine — эхийг хадгалж copy үүсгэнэ',{'Move X':0,'Move Y':0,'Move Z':0,'Azimuth':90,'Dip':0,'Roll':0,'Scale X':1,'Scale Y':1,'Scale Z':1})
         if settings:
             kind,i,obj=entries[index];result=transform_geometry(obj,[float(settings['Move '+a]) for a in 'XYZ'],[float(settings[k]) for k in ('Azimuth','Dip','Roll')],[float(settings['Scale '+a]) for a in 'XYZ'])
+            if result.pop("strata_id", None):
+                result["role"] = "derived_copy"
             result['name']+=' · transformed';p=deepcopy(self.project);p.workspace[kind].append(result);self.commit(p)
 
     def start_gizmo(self):
@@ -354,6 +358,8 @@ class ProTools(FoundationTools):
         from .estimation import sample_support
         model=deepcopy(self.project.workspace.get('block_model'))
         if not model:raise ValueError('Блок загвар алга.')
+        if model.get("strata_id"):
+            raise ValueError("Use the linked strata rebuild to preserve rock and fault barriers.")
         params=self.estimator_params()
         if not params:return
         settings=self.params('Centre-support multi-pass — өмнөх grade дахин тооцно',{'Radius multipliers':'1,1.5,3'})

@@ -1,10 +1,11 @@
 """Auditable SRS additions. Metres, project grade units and explicit support weights."""
 import math
+from bisect import bisect_right, bisect_left
 from scipy.optimize import linprog
 from .core import finite, composite_assays
 
 
-def lithology_composites(project, length=5):
+def lithology_composites(project, length=5, cancel=None):
     """Restart fixed-length bins at each logged lithology boundary; exclude unlogged rock.
 
     Assay support is intersected with each bin. Missing assay is never zero grade.
@@ -16,13 +17,22 @@ def lithology_composites(project, length=5):
         raise ValueError('Композитын тоо хэт их.')
     assays={}
     for a in project.assays:assays.setdefault(a.hole_id,[]).append(a)
+    for rows in assays.values():
+        rows.sort(key=lambda row: row.from_m)
     result=[]
     for rock in project.lithology:
+        if cancel and cancel():
+            raise RuntimeError("Lithology compositing cancelled")
         # Translate this domain to zero, reusing the established support calculation.
         interval=rock.to_m-rock.from_m
+        rows = assays.get(rock.hole_id, [])
+        start = bisect_right(rows, rock.from_m, key=lambda a: a.to_m)
+        end = bisect_left(rows, rock.to_m, key=lambda a: a.from_m)
+        if start == end:
+            continue
         clipped=[Assay('domain',max(a.from_m,rock.from_m)-rock.from_m,
                        min(a.to_m,rock.to_m)-rock.from_m,a.grade)
-                 for a in assays.get(rock.hole_id,[]) if a.to_m>rock.from_m and a.from_m<rock.to_m]
+                 for a in rows[start:end]]
         domain=Project(collars=[Collar('domain',0,0,0,interval)],assays=clipped,grade_unit=project.grade_unit)
         for row in composite_assays(domain,length):
             result.append({**row,'hole_id':rock.hole_id,'from_m':row['from_m']+rock.from_m,
