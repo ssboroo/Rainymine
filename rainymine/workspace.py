@@ -575,6 +575,9 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
         self.brand_project.setToolTip(self.project.name)
         self.update_labels()
         self.apply_view_preferences()
+        for scene in (self.scene, self.secondary):
+            if scene and scene.mode == 'lithology':
+                scene.legend.SetTitle(tr('Литологи'))
         if hasattr(self, 'localizer'):
             self.localizer.apply(self)
         self.statusBar().showMessage(tr(self.project.crs)+' • '+tr('Сургалтын / туршилтын хувилбар'))

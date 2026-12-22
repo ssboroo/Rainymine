@@ -10,6 +10,32 @@ class NoRenderWindow:
     def Render(self):pass
 
 class SceneTests(unittest.TestCase):
+    def test_training_geometry_fits_wide_and_narrow_views(self):
+        import itertools
+        from rainymine.workflow import training_project
+        from rainymine.core import Project
+        target = NoRenderWindow()
+        target.window.SetSize(1100, 520)
+        scene = Scene(target)
+        scene.configure_presentation()
+        scene.load(training_project())
+        grid = scene.coordinate_grid
+        self.assertEqual((grid.GetXTitle(), grid.GetYTitle(), grid.GetZTitle()), ('E','N','Z'))
+        bounds = grid.GetBounds()
+        for width, height in ((1100, 520), (320, 690)):
+            target.window.SetSize(width, height)
+            for view in ('iso', 'top', 'north', 'east'):
+                scene.view(view)
+                for point in itertools.product(bounds[:2], bounds[2:4], bounds[4:]):
+                    scene.renderer.SetWorldPoint(*point, 1)
+                    scene.renderer.WorldToDisplay()
+                    x, y, _ = scene.renderer.GetDisplayPoint()
+                    self.assertTrue(.08 <= x/width <= .92, (view, x, width))
+                    self.assertTrue(.04 <= y/height <= .96, (view, y, height))
+        scene.load(Project())
+        self.assertIsNone(scene.coordinate_text)
+        self.assertIsNone(scene.coordinate_grid)
+
     def test_geometry_and_slab_clipping(self):
         scene=Scene(NoRenderWindow());scene.load(demo())
         self.assertGreater(scene.sources['holes'].GetNumberOfCells(),500)

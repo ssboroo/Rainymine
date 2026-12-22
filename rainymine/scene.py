@@ -376,8 +376,10 @@ class Scene:
             surface.GetProperty().SetEdgeColor(.79, .85, .89)
         if self.coordinate_grid:
             self.renderer.RemoveActor(self.coordinate_grid)
+            self.coordinate_grid = None
         if self.coordinate_text:
             self.renderer.RemoveActor2D(self.coordinate_text)
+            self.coordinate_text = None
         if not self.sources:
             return
         bounds = [poly.GetBounds() for poly in self.sources.values() if poly.GetNumberOfPoints()]
@@ -390,7 +392,11 @@ class Scene:
         grid.SetFlyModeToFurthestTriad()
         grid.SetUse2DMode(True)
         grid.XAxisLabelVisibilityOff();grid.YAxisLabelVisibilityOff();grid.ZAxisLabelVisibilityOff()
-        grid.SetXTitle('');grid.SetYTitle('');grid.SetZTitle('')
+        # vtkAxisActor can pass an empty title to vtkVectorText even if
+        # numeric tick labels are hidden. Use real coordinate names.
+        grid.SetXTitle('E')
+        grid.SetYTitle('N')
+        grid.SetZTitle('Z')
         for axis, (low, high) in enumerate(((0,1),(2,3),(4,5))):
             getattr(grid, ('SetXAxisRange','SetYAxisRange','SetZAxisRange')[axis])(
                 extent[low]+self.origin[axis], extent[high]+self.origin[axis])
@@ -428,8 +434,23 @@ class Scene:
             return
         extent = [min(b[i] for b in bounds) if i%2==0 else max(b[i] for b in bounds) for i in range(6)]
         self.renderer.ResetCamera(extent)
-        # Reserve a modest margin for the legend, avoiding 3D annotation bounds.
-        self.renderer.GetActiveCamera().Zoom(1.10)
+        # Fit the projected bounding box in the actual view. The same fixed
+        # zoom can crop tall deposits and narrow, side-by-side viewports.
+        camera = self.renderer.GetActiveCamera()
+        if not camera.GetParallelProjection():
+            return
+        aspect = self.renderer.GetTiledAspectRatio()
+        if not math.isfinite(aspect) or aspect <= 0:
+            return
+        camera.OrthogonalizeViewUp()
+        up = np.asarray(camera.GetViewUp())
+        right = np.cross(camera.GetDirectionOfProjection(), up)
+        spans = np.subtract(extent[1::2], extent[::2])
+        half_height = .5 * float(np.abs(up) @ spans)
+        half_width = .5 * float(np.abs(right) @ spans)
+        scale = max(half_height / .90, half_width / (.82 * aspect))
+        if math.isfinite(scale) and scale > 0:
+            camera.SetParallelScale(scale)
 
     def set_cutaway(self, enabled):
         self.cutaway = bool(enabled)
