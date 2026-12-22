@@ -190,5 +190,5 @@ def project_from_bundle(bundle,channel=None,lithology_column=None,policy='exclud
         p.lithology=_nonoverlap(selected,report,'lithology')
     report.update(collars=len(p.collars),active_assays=len(p.assays),active_lithology=len(p.lithology),survey_stations=0)
     p.workspace={'dh_bundle':bundle,'dh_import_report':report};p.validate()
-    if len(json.dumps(p.to_dict(),ensure_ascii=False,allow_nan=False).encode())>MAX_FILE:raise ValueError('DH төсөл 32MB хязгаараас их; эх багцыг хуваана уу.')
+    if len(json.dumps(p.to_dict(),ensure_ascii=False,allow_nan=False,separators=(',',':')).encode())>MAX_FILE:raise ValueError('DH төсөл 32MB хязгаараас их; эх багцыг хуваана уу.')
     return p,report

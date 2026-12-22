@@ -18,7 +18,7 @@ class RecoveryStore:
         document = {'schema': 1, 'saved_at': time.time(),
                     'original_path': str(original_path) if original_path else None,
                     'project': project.to_dict()}
-        text = json.dumps(document, ensure_ascii=False, allow_nan=False)
+        text = json.dumps(document, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
         if len(text.encode('utf-8')) > MAX_FILE:
             raise ValueError('Recovery exceeds project size limit')
         self.root.mkdir(parents=True, exist_ok=True)
