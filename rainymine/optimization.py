@@ -36,6 +36,18 @@ def maximum_closure(values, precedences, time_limit=30):
             'precedence_count':len(edges),'discounted':False,'scheduling_included':False}
 
 
+def _block_tonnes(block, fallback):
+    rho = block.get("density")
+    if rho is None:
+        rho = fallback
+    finite(rho)
+    if rho <= 0:
+        raise ValueError("Block density must be positive")
+    weight = float(block["dx"]*block["dy"]*block["dz"]*rho)
+    finite(weight)
+    return weight
+
+
 def economic_pit(model,density,price_per_grade_tonne,recovery,mining_cost,processing_cost,slope=45,backend='milp'):
     """Uniform complete rectangular parent blocks; conservative square slope stencil.
 
@@ -79,8 +91,9 @@ def economic_pit(model,density,price_per_grade_tonne,recovery,mining_cost,proces
             for dj in range(-ny,ny+1):
                 parent=lookup.get((i+di,j+dj,k+1))
                 if parent is not None:edges.append((index,parent))
-    tonnes=float(np.prod(size)*density);values=[];ore=[]
-    for b in blocks:
+    weights = [_block_tonnes(b, density) for b in blocks]
+    values=[];ore=[]
+    for b, tonnes in zip(blocks, weights):
         margin=b['grade']*price_per_grade_tonne*recovery-processing_cost
         ore.append(margin>0);values.append(tonnes*(max(0.,margin)-mining_cost))
     if backend=='milp':result=maximum_closure(values,edges)
@@ -92,11 +105,18 @@ def economic_pit(model,density,price_per_grade_tonne,recovery,mining_cost,proces
         result['precedence_count']='implicit grid stencil'
 
     selected=result['selected_indices']
+    feed = [i for i in selected if ore[i]]
+    mined = math.fsum(weights[i] for i in selected)
+    processed = math.fsum(weights[i] for i in feed)
     result.update({'density_t_m3':density,'price_per_grade_tonne':price_per_grade_tonne,'recovery':recovery,
                    'mining_cost_per_tonne':mining_cost,'processing_cost_per_tonne':processing_cost,
                    'slope_degrees':slope,'slope_rule':'conservative square next-level stencil',
                    'stencil_half_width_cells':[nx,ny],'boundary':'hard model extent; external stripping excluded',
-                   'mined_tonnes':tonnes*len(selected),'processed_tonnes':tonnes*sum(ore[i] for i in selected),
+                   'density_policy':'per block, supplied density only for missing values',
+                   'fallback_blocks':sum(blocks[i].get('density') is None for i in selected),
+                   'mined_tonnes':mined, 'processed_tonnes':processed, 'waste_tonnes':mined-processed,
+                   'mean_feed_grade':math.fsum(weights[i]*blocks[i]['grade'] for i in feed)/processed if processed else None,
+                   'strip_ratio':(mined-processed)/processed if processed else None,
                    'selected_blocks':len(selected),'engineering_review':False})
     return result
 
@@ -147,9 +167,9 @@ def nested_pits(model,density,price_per_grade_tonne,recovery,mining_cost,process
         report.update(revenue_factor=factor,nested_with_previous=nested,
                       added_indices=sorted(selected-previous),removed_indices=sorted(previous-selected))
         # Base-price value permits comparison across scenarios in one currency basis.
-        tonnes=density*model['blocks'][0]['dx']*model['blocks'][0]['dy']*model['blocks'][0]['dz']
-        report['base_price_net_value']=sum(tonnes*(max(0.,model['blocks'][i]['grade']*
-            price_per_grade_tonne*recovery-processing_cost)-mining_cost) for i in selected)
+        report["base_price_net_value"] = math.fsum(
+            _block_tonnes(b, density) * (max(0., b["grade"]*price_per_grade_tonne*recovery-processing_cost)-mining_cost)
+            for b in (model["blocks"][i] for i in sorted(selected)))
         scenarios.append(report);previous=selected
         if progress:progress(index+1,count)
     return {'scenarios':scenarios,'all_nested':all_nested,

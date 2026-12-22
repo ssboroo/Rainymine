@@ -28,11 +28,22 @@ def spiral_ramp(center,bottom_z,top_z,bottom_radius,width,gradient_percent,radia
         vertices.extend([[p[0]+normal[0],p[1]+normal[1],p[2]],[p[0]-normal[0],p[1]-normal[1],p[2]]])
     faces=[]
     for i in range(len(points)-1):faces.extend([[2*i,2*i+1,2*i+3],[2*i,2*i+3,2*i+2]])
+    steps = np.diff(np.asarray(points), axis=0)
+    plan_distances = np.linalg.norm(steps[:, :2], axis=1)
+    if not np.all(plan_distances > 0):
+        raise ValueError("Collapsed ramp segment")
+    gradients = 100*steps[:,2] / plan_distances
+    turns = np.arange(int(angles[-1]/(2*math.pi))+1) * (2*math.pi)
+    turn_rise = np.diff(np.interp(turns, angles, np.asarray(points)[:, 2]))
     mesh={'name':'Спираль ramp surface','vertices':vertices,'faces':faces,'role':'ramp'}
     line={'name':'Ramp centreline','points':points,'closed':False}
     return mesh,line,{'horizontal_length_m':distance,'length_3d_m':distance*math.sqrt(1+(gradient_percent/100)**2),
                       'gradient_percent':gradient_percent,'width_m':width,'turns':angles[-1]/(2*math.pi),
-                      'minimum_plan_radius_m':bottom_radius,'pit_wall_collision_checked':False,'engineering_review':False}
+                      'minimum_plan_radius_m':bottom_radius, 'segments':len(steps),
+                      'max_segment_gradient_percent':float(gradients.max()),
+                      'min_segment_gradient_percent':float(gradients.min()),
+                      'rise_per_full_turn_m_min':float(turn_rise.min()) if len(turn_rise) else None,
+                      'pit_wall_collision_checked':False,'engineering_review':False}
 
 
 def drill_ring(origin,azimuth,dip,fan_from,fan_to,count,length,roll=0):

@@ -11,3 +11,7 @@ The software supplies a numerical comparison workflow. No real-deposit dataset o
 7. Have the independent reviewer document remaining differences, review provenance, geometry/tonnage, sensitivities and sign/date their report outside the software. Archive the exact source/reference files and hashes with it.
 
 Required evidence remains: authorized real-deposit data, independent reference, agreed tolerances, reviewed results and signed reviewer report. Synthetic tests in this repository are development controls, not independent deposit certification.
+
+## Reviewing discrepancies
+
+The desktop comparison groups each inventory separately when the reference supplies a domain column. Each domain row reports both sides and model-minus-reference differences. A missing density or geometry leaves dependent tonnage and mass-weighted grades unavailable. Review the unmatched IDs and reference centres before drawing conclusions from totals. Two reference centres claiming the same model block are both flagged. The optional 3D view shows model-side blocks only, with attribute failures taking priority over grade discrepancies. Inspect the per-row checks for simultaneous failures. The report does not validate the origin or independence of an imported file.

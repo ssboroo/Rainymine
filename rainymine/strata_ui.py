@@ -146,7 +146,9 @@ class StrataDialog(QDialog):
                 ("Top cut (" + project.grade_unit + ")", "top_cut", ""),
                 (label("IDW зэрэг", "IDW power"), "power", 2),
                 ("Nugget", "nugget", 0), ("Partial sill", "partial_sill", 1),
-                ("Range (m)", "range_m", 100)]:
+                ("Range (m)", "range_m", 100),
+                (label("Чиглэлийн 3 хүрээ (м, хоосон бол ижил)", "Three ranges (m, blank = isotropic)"), "variogram_ranges", ""),
+                (label("Вариограммын азимут, налуу, эргэлт °", "Variogram azimuth, dip, roll °"), "variogram_angles", [90, 0, 0])]:
             value = p.get(key, default)
             field = QLineEdit(", ".join(map(str, value)) if isinstance(value, list)
                               else "" if value is None else str(value))
@@ -156,6 +158,7 @@ class StrataDialog(QDialog):
         self.family.addItems(["spherical", "exponential", "gaussian"])
         self.family.setCurrentText(p.get("variogram_model", "spherical"))
         form.addRow(label("Вариограмм", "Variogram"), self.family)
+        self.settings["variogram_ranges"].textChanged.connect(self.enable_method)
         self.method.currentIndexChanged.connect(self.enable_method)
         self.enable_method()
         root.addWidget(note(label("Идэвхтэй блок загвар болон түүнээс тооцсон тайланг солино. Эх хүснэгт хэвээр үлдэнэ. Ctrl+Z-ээр буцаана.",
@@ -196,6 +199,10 @@ class StrataDialog(QDialog):
             active = bool(method)
             if key in ("range_m", "nugget", "partial_sill"):
                 active = method == "kriging"
+            if key in ("variogram_angles", "variogram_ranges", "range_m"):
+                anisotropic = bool(self.settings["variogram_ranges"].text().strip())
+                active = method == "kriging" and (key == "variogram_ranges" or
+                                                 (key == "variogram_angles") == anisotropic)
             if key == "power":
                 active = method == "idw"
             field.setEnabled(active)
@@ -236,8 +243,15 @@ class StrataDialog(QDialog):
                 if not field.isEnabled():
                     continue
                 value = field.text().strip()
-                if key in ("radii", "search_angles"):
-                    settings[key] = [float(v) for v in value.split(",")]
+                if key == "variogram_ranges" and not value:
+                    continue
+                if key in ("radii", "search_angles", "variogram_ranges", "variogram_angles"):
+                    values3 = [float(v) for v in value.split(",")]
+                    if len(values3) != 3 or not all(map(math.isfinite, values3)):
+                        raise ValueError(f"{key} · XYZ")
+                    if key in ("radii", "variogram_ranges") and min(values3) <= 0:
+                        raise ValueError(f"{key} > 0")
+                    settings[key] = values3
                 elif key in ("minimum", "neighbors", "minimum_holes", "max_per_hole"):
                     settings[key] = int(value)
                 elif key != "top_cut" or value:
@@ -259,7 +273,8 @@ class StrataDialog(QDialog):
 def show_tables(window, title, tables, description, section=False):
     dialog = QDialog(window)
     dialog.setWindowTitle(title)
-    dialog.resize(960, 570)
+    area = window.screen().availableGeometry()
+    dialog.resize(min(1180, int(area.width()*.94)), min(650, int(area.height()*.88)))
     layout = QVBoxLayout(dialog)
     layout.addWidget(note(description))
     tabs = QTabWidget()
@@ -273,8 +288,11 @@ def show_tables(window, title, tables, description, section=False):
         view.setModel(ResultTableModel(columns, rows, view))
         view.setAlternatingRowColors(True)
         view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        view.horizontalHeader().setDefaultSectionSize(136)
-        view.verticalHeader().setDefaultSectionSize(30)
+        metrics = view.fontMetrics()
+        view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        for index, key in enumerate(columns):
+            view.setColumnWidth(index, max(130, metrics.horizontalAdvance(key)+32))
+        view.verticalHeader().setDefaultSectionSize(max(30, metrics.height()+12))
         tabs.addTab(view, name)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
     buttons.button(QDialogButtonBox.StandardButton.Close).setText(tr("Хаах"))
@@ -313,7 +331,9 @@ class StrataTools:
                 ("Цооног төлөвлөх", "holes", self.strata_plan),
                 ("Домэйнээр тонн тооцох", "cube", self.strata_tonnage),
                 ("Давхаргын биет үүсгэх", "cube", self.strata_solids),
-                ("Давхаргыг дискэнд тооцох", "grid", self.strata_disk)]):
+                ("Давхаргыг дискэнд тооцох", "grid", self.strata_disk),
+                ("Агуулгын хяналт", "chart", self.strata_grade_review),
+                ("Судал ба атираа", "surface", self.lithology_rbf)]):
             button = RibbonButton()
             button.setText(name)
             button.setProperty("commandSource", name)
@@ -398,8 +418,8 @@ class StrataTools:
             raise ValueError(label("IDW эсвэл зөвхөн геологи сонгон загвараа шинэчилнэ үү.",
                                    "Rebuild using IDW or geology only."))
         title = tr("Давхаргыг дискэнд тооцох")
-        values = self.params(title + label(" · Тогтмол тор, дээд тал нь 10 сая блок",
-                                            " · Regular grid, up to 10 million cells"),
+        values = self.params(title + label(" · Тогтмол тор, дээд тал нь 50 сая блок",
+                                            " · Regular grid, up to 50 million cells"),
                              {"NX": 100, "NY": 100, "NZ": 100})
         if not values:
             return
@@ -431,6 +451,32 @@ class StrataTools:
                         text + "    " + "  ·  ".join(f"{k} {n:,}" for k, n in matches.items()))
 
         self.launch_task(tr("Заагийн хяналт"), lambda cancel: validation_report(source, cancel), apply)
+
+    def strata_grade_review(self):
+        from .strata_review import grade_review
+        title = tr("Агуулгын хяналт")
+        width = label("Алхам (м)", "Lag width (m)")
+        count = label("Алхмын тоо", "Lag count")
+        settings = self.params(title, {width: 10, count: 15})
+        if not settings:
+            return
+        project = self.project
+        lag_width, lags = float(settings[width]), int(settings[count])
+
+        def apply(report):
+            description = label(
+                "Цооног бүрийн агуулгыг ээлжлэн хасав. Геометр, вариограммын параметр тогтмол. "
+                "Алдаа = таамаг − дээд хязгаар хэрэглэсэн сорьц. Стандарт алдаа зөвхөн кригингт хамаарна.",
+                "Hole grades held out in turn with fixed geometry and parameters. "
+                "Error = prediction − capped observation. Standard errors apply only to kriging.")
+            tables = [(label("Домэйн", "Domains"), report["summary"]),
+                      (label("Цооногийн хяналт", "Holdouts"), report["checks"]),
+                      (label("Вариограмм", "Variogram"), report["lags"]),
+                      (label("Хасагдсан", "Excluded"), [dict(reason=k, count=v)
+                       for k, v in report["skipped"].items()])]
+            show_tables(self, title + " · " + report["grade_unit"], tables, description)
+
+        self.launch_task(title, lambda cancel: grade_review(project, lag_width, lags, cancel), apply)
 
     def strata_tonnage(self):
         model = self.project.workspace.get("block_model")

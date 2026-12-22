@@ -87,6 +87,22 @@ class LicensingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'том'):
             self.manager.activate(path)
 
+    def test_renewal_survives_restart_invalid_replacement_and_exact_expiry(self):
+        original = self.document()
+        self.assertEqual(self.activation(original).expires, self.now + 86400)
+        self.now += 3600
+        end = self.now + 30 * 86400
+        replacement = self.document(license_id='renewal', expires_at=end)
+        self.assertEqual(self.activation(replacement).expires, end)
+        with self.assertRaises(ValueError):
+            self.activation(self.document(device_id='other'))
+        self.manager = LicenseManager(StateStore(Path(self.temp.name), False),
+                                      self.manager.keys, 'device', lambda: self.now)
+        self.now = end - 1
+        self.assertEqual(self.manager.status().kind, 'licensed')
+        self.now = end
+        self.assertFalse(self.manager.status().allowed)
+
     def test_license_renewal_after_trial_expired(self):
         self.manager.status(True)
         self.now += TRIAL_SECONDS

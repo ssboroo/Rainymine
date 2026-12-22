@@ -10,6 +10,10 @@ from .results_table import ResultTableModel
 
 
 COLUMNS = {
+    "received_t": "Овоолгад (т)", "to_stockpile_t": "Овоолгад (т)", "closing_t": "Үлдэгдэл (т)",
+    "closing_metal_t": "Үлдсэн металл (т)", "hauled_t": "Тээвэрлэсэн (т)",
+    "recovered_metal_t": "Авсан металл (т)", "revenue": "Орлого", "cost": "Зардал",
+    "cash_flow": "Мөнгөн урсгал", "discounted_cash_flow": "Хорогдуулсан урсгал",
     "period": "Үе", "mined_t": "Олборлолт (т)", "feed_t": "Боловсруулах (т)",
     "below_cutoff_t": "Заагаас доош (т)", "unestimated_t": "Үнэлээгүй (т)",
     "feed_grade": "Тэжээлийн агуулга", "grade_unit": "Нэгж", "contained_metal_t": "Металл (т)",
@@ -53,6 +57,8 @@ class ScheduleDialog(QDialog):
                    if isinstance(v, (int, float, str, bool))}}
         self.add_table('Тооцооны нөхцөл', [dict(parameter=k, value=v) for k, v in details.items()])
         note = QLabel(tr("Босоо дараалал. Үнэлээгүй блокийг боловсруулахгүй. Налуу, овоолго, тээврийн сүлжээг тусад нь шалгана."))
+        if plan.get("stockpile"):
+            note.setText(tr("Нэг овоолго, бүрэн холилдоно. Олборлолтын дараа үлдсэн тээврийн хүчин чадлаар авна. Хөрөнгө оруулалт, татвар ороогүй."))
         note.setWordWrap(True)
         layout.addWidget(note)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)

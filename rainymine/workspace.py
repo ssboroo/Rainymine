@@ -141,6 +141,8 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
         if self.project.name.startswith('ЖИШЭЭ'):
             self.display_buttons['Тасалж харах'].setChecked(True)
             self.toggle_cutaway(True)
+        from .update_check import install_actions
+        install_actions(self)
         self.localizer = UiLocalizer(self)
         self.set_language(QSettings('Rainy Studio', 'RAINYMINE').value('ui/language', 'mn'), persist=False)
         if available and available.height() < 680:
@@ -331,6 +333,12 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
             command.clicked.connect(callback)
             report_layout.addWidget(command)
         self.ribbon.widget(3).layout().addWidget(report_group)
+        from .stockpile_plan import stockpile_dialog
+        stock = RibbonButton()
+        stock.setText('Овоолгын хуваарь')
+        stock.setIcon(icon('stockpile'))
+        stock.clicked.connect(lambda: self.guard(lambda: stockpile_dialog(self)))
+        self.ribbon.widget(4).findChildren(QGroupBox)[-1].layout().addWidget(stock)
         report = RibbonButton()
         report.setText('Хуваарийн тайлан')
         report.clicked.connect(lambda: self.guard(self.review_plan))
@@ -701,8 +709,18 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
         self.data_action = QAction('Өгөгдлийн хүснэгт', self)
         self.data_action.setCheckable(True)
         self.data_action.setChecked(True)
-        self.data_action.toggled.connect(self.data_tabs.setVisible)
+        self.table_panel = QDockWidget('Өгөгдлийн хүснэгт', self)
+        self.table_panel.setObjectName("floatingDataPanel")
+        self.table_panel.setAllowedAreas(Qt.DockWidgetArea.NoDockWidgetArea)
+        self.table_panel.hide()
+        self.table_panel.visibilityChanged.connect(self.sync_table_panel)
+        self.data_action.toggled.connect(self.show_data_table)
         self.panels_menu.addAction(self.data_action)
+        self.detach_action = QAction(icon("grid"), 'Хүснэгтийг тусдаа цонхонд', self)
+        self.detach_action.setCheckable(True)
+        self.detach_action.toggled.connect(self.detach_table)
+        self.panels_menu.addAction(self.detach_action)
+        self.action(self.panels_menu, 'Блокийн нэмэлт 3D цонх', self.extra_block_view)
         self.action(self.panels_menu, 'Үйлдэл хайх', self.command_palette, 'Ctrl+K')
         self.action(self.panels_menu, 'Хэрэгслийн мөр хураах / дэлгэх', self.collapse_ribbon, 'Ctrl+F1')
         self.action(self.panels_menu, '3D төвлөрсөн горим', self.focus_workspace, 'F10')
@@ -876,16 +894,53 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
         self.ribbon_collapsed = not self.ribbon_collapsed
         self.fit_ribbon_height()
 
+    def show_data_table(self, visible):
+        panel = self.table_panel if self.table_panel.widget() is self.data_tabs else self.data_tabs
+        panel.setVisible(visible)
+
+    def sync_table_panel(self, visible):
+        if self.table_panel.widget() is self.data_tabs and not self.focus_active:
+            self.data_action.setChecked(visible)
+
+    def detach_table(self, floating):
+        if self.focus_active:
+            self.focus_workspace()
+        if floating:
+            self._table_split_sizes = self.workspace_split.sizes()
+            self.table_panel.setWidget(self.data_tabs)
+            self.table_panel.setFloating(True)
+            self.table_panel.resize(min(960, self.size().width()), min(480, self.size().height()))
+            self.table_panel.show()
+        else:
+            self.table_panel.setWidget(None)
+            self.table_panel.hide()
+            self.workspace_split.addWidget(self.data_tabs)
+            self.workspace_split.setSizes(self._table_split_sizes)
+        self.data_tabs.show()
+        self.data_action.setChecked(True)
+
+    def extra_block_view(self):
+        def show():
+            from .large_view import LargePreviewFactory, model_preview
+            model = self.project.workspace.get("block_model")
+            if not model or not model.get("blocks"):
+                raise ValueError(tr("Эхлээд давхаргын загвараа шинэчилнэ үү."))
+            payload = model_preview(model, self.project.grade_unit)
+            LargePreviewFactory.show(self, payload, tr("Блокийн нэмэлт 3D цонх") + " · " + self.project.name)
+        self.guard(show)
+
     def focus_workspace(self):
-        items = (self.layer_dock, self.support, self.data_tabs, self.ribbon)
+        panel = self.table_panel if self.table_panel.widget() is self.data_tabs else self.data_tabs
+        items = (self.layer_dock, self.support, panel, self.ribbon)
         if not self.focus_active:
             self._focus_visibility = [not item.isHidden() for item in items]
+            self.focus_active = True
             for item in items:
                 item.hide()
         else:
             for item, visible in zip(items, self._focus_visibility):
                 item.setVisible(visible)
-        self.focus_active = not self.focus_active
+            self.focus_active = False
 
     def command_palette(self):
         entries = []

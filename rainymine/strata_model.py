@@ -14,7 +14,7 @@ from .srs_tools import lithology_composites
 from .strata import LoggedStrata, check_cancel, group_logs
 
 # Only active results are invalidated. Source tables, designs and audit logs stay.
-DEPENDENTS = ("tonnage_grade", "schedule", "optimization", "pit_optimization",
+DEPENDENTS = ("tonnage_grade", "stockpile_plan", "schedule", "optimization", "pit_optimization",
               "stope_box_optimization", "joint_blend_schedule", "external_benchmark",
               "block_slice_positions")
 DIRECTIONS = np.array(list(itertools.product((-1, 1), repeat=3)))
@@ -176,7 +176,7 @@ def _samples(project, stack, length, cancel):
 def _estimate(project, stack, blocks, settings, cancel, progress):
     allowed = {"method", "radii", "neighbors", "minimum", "power", "minimum_holes",
                "max_per_hole", "composite_length", "nugget", "partial_sill", "range_m",
-               "variogram_model", "top_cut", "search_angles"}
+               "variogram_model", "top_cut", "search_angles", "variogram_ranges", "variogram_angles"}
     if (not isinstance(settings, dict) or set(settings) - allowed or
             settings.get("method") not in ("nearest", "idw", "kriging")):
         raise ValueError("Choose nearest, idw or kriging with supported point-search settings")

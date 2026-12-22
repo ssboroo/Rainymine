@@ -55,6 +55,16 @@ def verify_licensing():
             raise AssertionError('Bundled registry trusted an ephemeral test license')
         assert manager.activate(path).kind == 'licensed'
         assert manager.status().allowed
+        # Exercise replacement and restart in an isolated test store.
+        now[0] += 3600
+        end = now[0] + 30*86400
+        payload.update(license_id="packaged-renewal", not_before=now[0], expires_at=end)
+        path.write_text(json.dumps(dict(payload=payload,
+            signature=base64.b64encode(private.sign(canonical(payload))).decode())), encoding="utf-8")
+        assert manager.activate(path).expires == end
+        reopened = LicenseManager(StateStore(Path(folder), False), manager.keys,
+                                  manager.device, clock=lambda: now[0])
+        assert reopened.status().expires == end
 
 
 def verify(project):
@@ -256,7 +266,23 @@ def verify_professional_ui(window):
     with TemporaryDirectory() as folder:
         path = Path(folder) / "Давхарга ба хуваарь.rmine"
         save_project(path, training_project())
-        plan = load_project(path).workspace["schedule"]
+        from .strata_review import grade_review
+        from .implicit_domains import logged_surface
+        from .stockpile_plan import stockpile_plan
+        sample = load_project(path)
+        plan = sample.workspace["schedule"]
+        review = grade_review(sample, 5, 10)
+        assert len(review["summary"]) == 3
+        assert all(row["predicted"] for row in review["summary"])
+        model = sample.workspace["block_model"]
+        mesh, report = logged_surface(sample, "Хүдэржилт", model["bounds"], kernel="linear",
+                                      support_m=30, resolution=13)
+        assert report["contact_count"] and mesh["faces"]
+        rom = stockpile_plan(model, sample.grade_unit, density=2.7, cutoff=5, mining=20000,
+                             processing=5000, periods=8, haul=30000, storage=15000, reclaim=4000,
+                             price=100000, recovery=.9, mining_cost=2, milling_cost=3,
+                             haul_cost=.5, discount=.1)
+        assert rom["all_ore_processed"] and abs(rom["metal_balance_error_t"]) < 1e-8
         assert len(plan["rows"]) == 40 and not plan["unscheduled"]
         assert sum(r["mined_t"] for r in plan["period_balance"]) == 38000
         assert sum(r["feed_t"] for r in plan["period_balance"]) == 12000

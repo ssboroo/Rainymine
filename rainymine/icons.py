@@ -64,6 +64,8 @@ def brand_icon():
     return QIcon(str(root / 'assets' / 'rainymine-brand.svg'))
 # Local 24-unit artwork kept independent of system icon themes.
 PATHS.update({
+    'stockpile':'<path d="M2 20h20L14 8l-4 6-2-3zM3 5h8l2 3M5 8h.1M9 8h.1"/>',
+    'fold':'<path d="M2 10C8-8 13 22 22 4M2 15C8-3 13 27 22 9M2 20C8 2 13 32 22 14"/>',
     'database':'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/>',
     'sample':'<path d="M7 3h10M9 3v11l-4 5q-1 2 2 2h10q3 0 2-2l-4-5V3M9 14h6"/><circle cx="12" cy="10" r=".7"/>',
     'shield':'<path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/>',
@@ -109,6 +111,8 @@ COMMAND_ICONS = {
     'Өгөгдлийн сан унших':'database','Шугам / Олон өнцөгт':'polygon','Геометр засах':'edit',
     'Гадарга XYZ':'surface','Тасралтын шугам':'fault','Тор шалгах':'check','RBF хүдрийн гадарга':'surface',
     'Өрөмдлөгөөс давхарга үүсгэх':'layers','Давхарга шинэчлэх':'rotate','Огтлол ба тайлан':'section',
+    'Овоолгын хуваарь':'stockpile',
+    'Агуулгын хяналт':'chart','Судал ба атираа':'fold',
     'Заагийн хяналт':'shield','Цооног төлөвлөх':'holes','Домэйнээр тонн тооцох':'balance',
     'Давхаргын биет үүсгэх':'cube','Давхаргыг дискэнд тооцох':'database','Блок загвар үүсгэх':'cube',
     'Домэйны хүрээ':'polygon','3 зүсэлт / Бүх блок':'split','Вариограмм тохируулах':'chart',

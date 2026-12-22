@@ -35,9 +35,11 @@ class DiskModel:
     def close(self):self.db.close()
 
     @classmethod
-    def create(cls,path,origin,counts,size,crs,grade_unit,density=None,cancel=None):
+    def create(cls,path,origin,counts,size,crs,grade_unit,density=None,cancel=None,*,_populate=None):
+        # Only the bounded, snapshot-only strata writer gets the extended limit.
+        limit = 50_000_000 if _populate is not None else 10_000_000
         finite(*origin,*size)
-        if len(origin)!=3 or len(size)!=3 or len(counts)!=3 or any(type(n)!=int or n<=0 for n in counts) or math.prod(counts)>10_000_000 or min(size)<=0:raise ValueError('Invalid grid; maximum 10 million blocks')
+        if len(origin)!=3 or len(size)!=3 or len(counts)!=3 or any(type(n)!=int or n<=0 for n in counts) or math.prod(counts)>limit or min(size)<=0:raise ValueError(f'Invalid grid; maximum {limit:,} blocks')
         if density is not None:
             finite(density)
             if density<=0:raise ValueError('Density must be positive')
@@ -55,14 +57,25 @@ class DiskModel:
             CREATE TABLE changes(revision INTEGER,block_id INTEGER,og REAL,od REAL,oz TEXT,ng REAL,nd REAL,nz TEXT,PRIMARY KEY(revision,block_id));''')
             meta={'version':1,'origin':list(origin),'counts':list(counts),'size':list(size),'crs':reference.to_string(),'grade_unit':grade_unit,'support':'axis-aligned block centres','classification':'UNCLASSIFIED'}
             db.executemany('INSERT INTO metadata VALUES(?,?)',[('model',json.dumps(meta)),('cursor','0')])
-            nx,ny,nz=counts;batch=[]
-            for i in range(math.prod(counts)):
-                if i%32768==0:
-                    if cancel and cancel():raise RuntimeError('Grid creation cancelled')
-                    if batch:db.executemany('INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?,?,?)',batch);batch=[]
-                ijk=(i%nx,(i//nx)%ny,i//(nx*ny))
-                batch.append((i,*[origin[a]+(ijk[a]+.5)*size[a] for a in range(3)],*size,None,density,None))
-            if batch:db.executemany('INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?,?,?)',batch)
+            nx, ny, nz = counts
+            total = nx * ny * nz
+            for start in range(0, total, 8192):
+                if cancel and cancel():
+                    raise RuntimeError("Grid creation cancelled")
+                ids = np.arange(start, min(start+8192, total), dtype=np.int64)
+                ijk = np.column_stack((ids % nx, (ids // nx) % ny, ids // (nx*ny)))
+                xyz = np.asarray(origin, float) + (ijk + .5) * np.asarray(size, float)
+                if not np.isfinite(xyz).all():
+                    raise ValueError("Non-finite grid coordinates")
+                attrs = (_populate(xyz) if _populate is not None
+                         else [(None, density, None)] * len(ids))
+                if len(attrs) != len(ids):
+                    raise ValueError("Incomplete grid attributes")
+                db.executemany("INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?,?,?)",
+                               ((i, *point, *size, *row) for i, (point, row)
+                                in enumerate(zip(xyz.tolist(), attrs), start)))
+            if cancel and cancel():
+                raise RuntimeError("Grid creation cancelled")
             db.commit();db.close();db=None
             with open(temp,'r+b') as stream:os.fsync(stream.fileno())
             os.replace(temp,path)

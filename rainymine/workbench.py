@@ -436,12 +436,14 @@ class Workbench(Window):
             if not f:return
             mesh,strings,report=pit_benches([float(f['Center X']),float(f['Center Y'])],float(f['Bottom radius']),float(f['Bottom Z']),float(f['Bench height']),int(f['Benches']),float(f['Face angle degrees']),float(f['Berm width']))
             p=deepcopy(self.project);p.workspace.setdefault('meshes',[]).append(mesh);p.workspace.setdefault('strings',[]).extend(strings);p.workspace.setdefault('design_reports',[]).append(report);self.commit(p)
+            self.show_rows("Bench · m³", report["bench_quantities"])
         self.guard(run)
     def drive(self):
         def run():
             f=self.params('Шулуун далд малталт — prototype',{'Start X':500000,'Start Y':5300000,'Start Z':1300,'End X':500200,'End Y':5300000,'End Z':1310,'Width':5,'Height':4})
             if not f:return
             mesh,report=underground_drive([float(f['Start '+a]) for a in 'XYZ'],[float(f['End '+a]) for a in 'XYZ'],float(f['Width']),float(f['Height']));p=deepcopy(self.project);p.workspace.setdefault('meshes',[]).append(mesh);p.workspace.setdefault('design_reports',[]).append(report);self.commit(p)
+            self.show_rows("Drive · m³", [report])
         self.guard(run)
     def schedule_dialog(self):
         from .block_schedule import capacity_plan
@@ -479,7 +481,7 @@ class Workbench(Window):
         from .i18n import tr
         plans = [(tr(title), self.project.workspace.get(key)) for title, key in
                  [('Хүчин чадлын хуваарь', 'schedule'), ('MILP', 'optimization'),
-                  ('Хольцын хуваарь', 'joint_blend_schedule')]]
+                  ('Хольцын хуваарь', 'joint_blend_schedule'), ('Овоолгын хуваарь', 'stockpile_plan')]]
         available = [(title, r) for title, r in plans if r and 'period_balance' in r]
         if not available:
             raise ValueError(tr('Эхлээд хуваарь тооцно уу.'))
@@ -537,11 +539,43 @@ class Workbench(Window):
             f=self.params('External numerical comparison — review pending',{'Coordinate tolerance metres':.01,'Grade absolute tolerance':.001,'Grade relative tolerance':.01,'Geometry relative tolerance':.000001,'Fallback density t/m³ (blank=none)':''})
             if not f:return
             density=f['Fallback density t/m³ (blank=none)'].strip()
-            result=compare_reference(model,path,float(f['Coordinate tolerance metres']),float(f['Grade absolute tolerance']),float(f['Grade relative tolerance']),self.project.grade_unit,float(density) if density else None,float(f['Geometry relative tolerance']))
-            p=deepcopy(self.project);p.workspace['external_benchmark']=result;self.commit(p)
-            QMessageBox.information(self,'Харьцуулалт — хараат бус баталгаа биш',json.dumps({k:v for k,v in result.items() if k!='rows'},ensure_ascii=False,indent=2));self.show_rows('Reference errors',result['rows'])
-            output,_=QFileDialog.getSaveFileName(self,'Хяналтын тайлан хадгалах','RAINYMINE-reference.html','HTML (*.html);;JSON (*.json)')
-            if output:
-                from .benchmark import write_comparison_report
-                write_comparison_report(output,result)
+            from .strata_ui import label, show_tables
+            from .benchmark import discrepancy_preview, write_comparison_report
+            title = label("Гадаад харьцуулалт", "External benchmark")
+            args = (float(f['Coordinate tolerance metres']), float(f['Grade absolute tolerance']),
+                    float(f['Grade relative tolerance']), self.project.grade_unit,
+                    float(density) if density else None, float(f['Geometry relative tolerance']))
+
+            def apply(result):
+                p = deepcopy(self.project)
+                p.workspace['external_benchmark'] = result
+                self.commit(p)
+                status = "PASS" if result["numerical_pass"] else "REVIEW"
+                unmatched = result["unmatched_model_indices"]
+                text = label("Зөрүү = загвар − жишиг. Хараат бус баталгаа хүлээгдэж байна.",
+                             "Delta = model − reference. Independent review pending.")
+                totals = [dict(source=k, **v) for k, v in result["totals"].items()]
+                tables = [(label("Нийт", "Totals"), totals),
+                          (label("Домэйн", "Domains"), result["domain_balance"]),
+                          (label("Алдаа", "Errors"), [r for r in result["rows"] if not r["passed"]]),
+                          (label("Хосгүй блок", "Unmatched"), [dict(model_index=i, **{
+                              k:model["blocks"][i][k] for k in "xyz"}) for i in unmatched]),
+                          (label("Бүх мөр", "All rows"), result["rows"])]
+                show_tables(self, title + " · " + status, tables, text + "  " + result["grade_unit"])
+                output,_ = QFileDialog.getSaveFileName(self, title, "RAINYMINE-reference.html",
+                                                       "HTML (*.html);;JSON (*.json)")
+                if output:
+                    write_comparison_report(output, result)
+                if not result["numerical_pass"] and QMessageBox.question(self, title, label(
+                        "Загварын зөрүүтэй блокуудыг 3D-д харах уу?",
+                        "View discrepant model blocks in 3D?")) == QMessageBox.StandardButton.Yes:
+                    from .large_view import LargePreviewFactory
+                    payload = discrepancy_preview(model, result)
+                    if payload is not None:
+                        LargePreviewFactory.show(self, payload, title)
+                    else:
+                        QMessageBox.information(self, title, label("Зөвхөн жишигт хосгүй мөр байна.",
+                                                                   "Only reference rows are unmatched."))
+
+            self.launch_task(title, lambda cancel: compare_reference(model,path,*args,cancel=cancel), apply)
         self.guard(run)

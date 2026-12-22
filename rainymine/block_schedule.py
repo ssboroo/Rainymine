@@ -138,7 +138,7 @@ def sync_schedules(project):
     """Drop only active schedules with a changed source. Keep legacy documents."""
     ws = project.workspace
     current = None
-    for key in ("schedule", "optimization", "joint_blend_schedule"):
+    for key in ("schedule", "optimization", "joint_blend_schedule", "stockpile_plan"):
         plan = ws.get(key)
         if not isinstance(plan, dict) or "plan_source" not in plan:
             continue

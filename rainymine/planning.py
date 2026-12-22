@@ -6,12 +6,24 @@ from .geometry import validate_polygon
 
 def pit_benches(center,bottom_radius,bottom_z,bench_height,benches,face_angle,berm,segments=64):
     finite(*center,bottom_radius,bottom_z,bench_height,face_angle,berm)
-    if bottom_radius<=0 or bench_height<=0 or berm<0 or not 1<=benches<=100 or not 10<=face_angle<89 or not 8<=segments<=256:raise ValueError('Ил уурхайн bench тохиргоо буруу.')
+    if len(center)!=2 or type(benches) is not int or type(segments) is not int or bottom_radius<=0 or bench_height<=0 or berm<0 or not 1<=benches<=100 or not 10<=face_angle<89 or not 8<=segments<=256:raise ValueError('Ил уурхайн bench тохиргоо буруу.')
     batter=bench_height/math.tan(math.radians(face_angle));vertices=[];faces=[];strings=[]
     # Concentric circular prototype: bench face and horizontal berm rings.
     rings=[(bottom_radius,bottom_z)]
+    quantities = []
+    # Exact area coefficient for this polygonal mesh, not an ideal circle.
+    coefficient = segments * math.sin(2*math.pi/segments) / 2
     for i in range(benches):
-        radius,z=rings[-1];rings.extend([(radius+batter,z+bench_height),(radius+batter+berm,z+bench_height)])
+        radius, z = rings[-1]
+        crest = radius + batter
+        upper = z + bench_height
+        rings.append((crest, upper))
+        if berm:
+            rings.append((crest+berm, upper))
+        volume = coefficient * bench_height * (radius**2 + radius*crest + crest**2)/3
+        quantities.append(dict(bench=i+1, floor_z=z, crest_z=upper, toe_radius_m=radius,
+                               crest_radius_m=crest, berm_area_m2=coefficient*((crest+berm)**2-crest**2),
+                               excavation_m3=volume))
     for radius,z in rings:
         points=[[center[0]+radius*math.cos(2*math.pi*j/segments),center[1]+radius*math.sin(2*math.pi*j/segments),z] for j in range(segments)]
         strings.append({'name':f'Bench {z:.1f}','points':points,'closed':True});vertices.extend(points)
@@ -19,11 +31,13 @@ def pit_benches(center,bottom_radius,bottom_z,bench_height,benches,face_angle,be
         for j in range(segments):
             a=ring*segments+j;b=ring*segments+(j+1)%segments;c=(ring+1)*segments+j;d=(ring+1)*segments+(j+1)%segments
             faces.extend([[a,b,d],[a,d,c]])
-    return {'name':'Ил уурхай • тойрог bench prototype','vertices':vertices,'faces':faces,'role':'pit'},strings,{'overall_slope_deg':math.degrees(math.atan2(bench_height,batter+berm)),'face_angle_deg':face_angle,'berm_m':berm,'ramp_included':False,'engineering_review':False}
+    return {'name':'Ил уурхай • тойрог bench prototype','vertices':vertices,'faces':faces,'role':'pit'},strings,{'overall_slope_deg':math.degrees(math.atan2(bench_height,batter+berm)),'face_angle_deg':face_angle,'berm_m':berm, 'bench_quantities':quantities,
+        'excavation_m3':math.fsum(r["excavation_m3"] for r in quantities),
+        'quantity_scope':'polygonal frusta below flat top elevation', 'ramp_included':False,'engineering_review':False}
 
 def underground_drive(start,end,width,height):
     finite(*start,*end,width,height)
-    if width<=0 or height<=0:raise ValueError('Малталтын өргөн/өндөр эерэг байна.')
+    if len(start)!=3 or len(end)!=3 or width<=0 or height<=0:raise ValueError('Малталтын өргөн/өндөр эерэг байна.')
     dx,dy=end[0]-start[0],end[1]-start[1];horizontal=math.hypot(dx,dy)
     if horizontal<1e-6:raise ValueError('Босоо shaft энэ prototype-д дэмжихгүй.')
     nx,ny=-dy/horizontal*width/2,dx/horizontal*width/2;vertices=[]
@@ -31,7 +45,10 @@ def underground_drive(start,end,width,height):
         vertices.extend([[p[0]+nx,p[1]+ny,p[2]],[p[0]-nx,p[1]-ny,p[2]],[p[0]-nx,p[1]-ny,p[2]+height],[p[0]+nx,p[1]+ny,p[2]+height]])
     quads=[[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]
     faces=[f for a,b,c,d in quads for f in ([a,b,c],[a,c,d])]
-    return {'name':'Далд уурхай • шулуун малталт prototype','vertices':vertices,'faces':faces,'role':'drive'}, {'length_m':math.dist(start,end),'gradient_percent':(end[2]-start[2])/horizontal*100,'support_ventilation_geotech_checked':False}
+    return {'name':'Далд уурхай • шулуун малталт prototype','vertices':vertices,'faces':faces,'role':'drive'}, {'length_m':math.dist(start,end),
+        'horizontal_m':horizontal, 'rise_m':end[2]-start[2],
+        'excavation_m3':horizontal*width*height, 'section':'vertical rectangular',
+        'azimuth_deg':math.degrees(math.atan2(dx,dy))%360, 'gradient_percent':(end[2]-start[2])/horizontal*100,'support_ventilation_geotech_checked':False}
 
 def schedule(tasks,mining_capacity,processing_capacity,periods,cancel=None):
     """Greedy ready-set heuristic with strict previous-period precedence.

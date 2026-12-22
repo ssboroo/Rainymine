@@ -3,7 +3,7 @@ from copy import deepcopy
 from .estimation import estimate_model,sample_support
 from .geostat_tools import cap_analysis,cell_decluster,propose_classes
 
-TOOLS={'validate','composite','estimate','cap_analysis','decluster','classification_proposal','contact_rbf','logged_strata','capacity_schedule','report'}
+TOOLS={'validate','composite','estimate','cap_analysis','decluster','classification_proposal','contact_rbf','logged_strata','stockpile_plan','capacity_schedule','report'}
 
 
 def validate_recipe(recipe):
@@ -26,13 +26,24 @@ def run_workflow(project,recipe,report_destination=None,cancel=None,progress=Non
         elif tool=='estimate':
             from .strata_model import sync_strata
             if set(p)-{'bounds','size','params','domain'}:raise ValueError('Unsupported estimate parameters')
-            for key in ('schedule', 'optimization', 'joint_blend_schedule'):
+            for key in ('schedule', 'optimization', 'joint_blend_schedule', 'stockpile_plan'):
                 candidate.workspace.pop(key, None)
             model=estimate_model(candidate,**p,cancel=cancel);candidate.workspace['block_model']=model;result={'blocks':len(model['blocks'])}
             sync_strata(candidate)
         elif tool=='logged_strata':
             from .strata_model import build_strata
             candidate,result=build_strata(candidate,p,cancel=cancel)
+        elif tool=='stockpile_plan':
+            from .stockpile_plan import stockpile_plan
+            from .core import project_text
+            model = candidate.workspace.get("block_model")
+            if not model:
+                raise ValueError("Stockpile scheduling requires a current block model")
+            plan = stockpile_plan(model, candidate.grade_unit, cancel=cancel, **p)
+            candidate.workspace["stockpile_plan"] = plan
+            project_text(candidate)
+            result = {k:plan[k] for k in ("closing_t", "discounted_operating_cash_flow",
+                                         "tonnage_balance_error", "metal_balance_error_t")}
         elif tool=='capacity_schedule':
             from .block_schedule import capacity_plan
             from .core import project_text

@@ -97,8 +97,8 @@ def create_strata_store(project, destination, counts, cancel=None, progress=None
     if path.suffix.lower() != ".rmdb" or path.exists():
         raise ValueError("Choose a new .rmdb file")
     if (len(counts) != 3 or any(type(n) is not int or n < 1 for n in counts)
-            or math.prod(counts) > 10_000_000):
-        raise ValueError("Expected three positive counts and at most 10 million cells")
+            or math.prod(counts) > 50_000_000):
+        raise ValueError("Expected three positive counts and at most 50 million cells")
     if not project.crs_code:
         raise ValueError("A projected metre CRS is required")
     stack = current_stack(project, cancel)
@@ -117,41 +117,41 @@ def create_strata_store(project, destination, counts, cancel=None, progress=None
     total = math.prod(counts)
     assigned, estimated = 0, 0
     stats = Counter()
+
+    written = 0
+
+    def populate(xyz):
+        nonlocal assigned, estimated, written
+        codes, zones = stack.classify(xyz, cancel)
+        values = np.full(len(xyz), np.nan)
+        names = [None] * len(xyz)
+        for code in np.unique(codes[codes >= 0]):
+            name = stack.order[code]
+            selected = codes == code
+            stats[name] += int(selected.sum())
+            for idx in np.flatnonzero(selected):
+                names[idx] = name
+            for zone in np.unique(zones[selected]):
+                engine = engines.get((name, int(zone)))
+                if engine:
+                    ids = selected & (zones == zone)
+                    values[ids] = engine.predict(xyz[ids], cancel)
+        if project.grade_unit == "%":
+            values[values > 100] = np.nan
+        assigned += int((codes >= 0).sum())
+        estimated += int(np.isfinite(values).sum())
+        written += len(xyz)
+        if progress:
+            progress(written, total)
+        return [(grade if math.isfinite(grade) else None, density.get(rock), rock)
+                for grade, rock in zip(values.tolist(), names)]
+
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".rainymine-strata-") as tmp:
         stage = Path(tmp) / "grid.rmdb"
         DiskModel.create(stage, bounds[:3], counts, size, project.crs_code,
-                         project.grade_unit, cancel=cancel)
+                         project.grade_unit, cancel=cancel, _populate=populate)
         with DiskModel(stage) as store:
             db = store.db
-            for start in range(0, total, 8192):
-                check_cancel(cancel)
-                rows = db.execute("SELECT x,y,z FROM blocks WHERE id >= ? ORDER BY id LIMIT 8192",
-                                  (start,)).fetchall()
-                xyz = np.asarray(rows, float)
-                codes, zones = stack.classify(xyz, cancel)
-                values = np.full(len(rows), np.nan)
-                # Negative ranks stay NULL, even if neighbouring samples exist.
-                for code in np.unique(codes[codes >= 0]):
-                    name = stack.order[code]
-                    selected = codes == code
-                    stats[name] += int(selected.sum())
-                    for zone in np.unique(zones[selected]):
-                        engine = engines.get((name, int(zone)))
-                        if engine:
-                            ids = selected & (zones == zone)
-                            values[ids] = engine.predict(xyz[ids], cancel)
-                if project.grade_unit == "%":
-                    values[values > 100] = np.nan
-                updates = []
-                for i in np.flatnonzero(codes >= 0):
-                    rock = stack.order[codes[i]]
-                    value = float(values[i]) if np.isfinite(values[i]) else None
-                    updates.append((rock, density.get(rock), value, start+int(i)))
-                assigned += len(updates)
-                estimated += int(np.isfinite(values).sum())
-                db.executemany("UPDATE blocks SET domain=?,density=?,grade=? WHERE id=?", updates)
-                if progress:
-                    progress(start + len(rows), total)
             if not assigned:
                 raise ValueError("No supported centres in the selected grid")
             frozen = dict(source_run=link["run_sha256"], input_sha256=link["input_sha256"],

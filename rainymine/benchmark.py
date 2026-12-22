@@ -12,7 +12,7 @@ from .core import finite
 
 
 def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,grade_relative=.01,
-                      grade_unit=None,density=None,geometry_relative=1e-6):
+                      grade_unit=None,density=None,geometry_relative=1e-6,*,cancel=None):
     finite(coordinate_tolerance,grade_absolute,grade_relative)
     finite(geometry_relative)
     if coordinate_tolerance<=0 or min(grade_absolute,grade_relative,geometry_relative)<0:raise ValueError('Benchmark tolerance буруу.')
@@ -51,10 +51,16 @@ def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,gr
     if not np.isfinite(xyz).all():raise ValueError('Model coordinates must be finite')
     if len(np.unique(ref,axis=0))!=len(ref):raise ValueError('Reference coordinate давхардсан.')
     tree=cKDTree(xyz);used=set();rows=[]
+    # A block claimed by two reference centres is ambiguous for both rows.
+    claims = cKDTree(ref).query_ball_point(xyz, coordinate_tolerance, return_length=True)
     for i,r in enumerate(reference):
+        if cancel and cancel():
+            raise RuntimeError("Reference comparison cancelled")
         matches=tree.query_ball_point(ref[i],coordinate_tolerance)
-        if len(matches)!=1 or matches[0] in used:
-            rows.append({'reference_row':i+2,'status':'ambiguous_or_missing_coordinate','passed':False});continue
+        if len(matches)!=1 or claims[matches[0]] != 1:
+            rows.append(dict(reference_row=i+2, status='ambiguous_or_missing_coordinate',
+                             x=r['x'], y=r['y'], z=r['z'], expected=r['grade'], passed=False))
+            continue
         index=matches[0];used.add(index);block=model['blocks'][index];observed=block.get('grade')
         checks={}
         for key in ('dx','dy','dz','density'):
@@ -64,19 +70,26 @@ def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,gr
                 actual=block.get(key)
                 if actual is None and key=='density':actual=density
                 checks[key]=actual is not None and math.isfinite(actual) and abs(actual-r[key])<=geometry_relative*abs(r[key])+1e-9
-        if 'domain' in r:checks['domain']=str(block.get('domain',''))==r['domain']
+        if 'domain' in r:checks['domain']=('' if block.get('domain') is None else str(block['domain']))==r['domain']
         if observed is None and r['grade'] is None:
             rows.append({'reference_row':i+2,'model_index':index,'status':'both_unestimated','checks':checks,'passed':all(checks.values())});continue
         if observed is None or r['grade'] is None:
-            rows.append({'reference_row':i+2,'status':'unestimated','passed':False});continue
+            rows.append(dict(reference_row=i+2, model_index=index, status='unestimated',
+                             checks=checks, expected=r['grade'], actual=observed, passed=False))
+            continue
         finite(observed)
         if observed<0 or (grade_unit=='%' and observed>100):raise ValueError('Invalid model grade')
         error=observed-r['grade'];tolerance=grade_absolute+grade_relative*abs(r['grade'])
         rows.append({'reference_row':i+2,'status':'compared','model_index':index,'expected':r['grade'],'actual':observed,'error':float(error),'checks':checks,'passed':bool(abs(error)<=tolerance and all(checks.values()))})
+    for row, centre in zip(rows, reference):
+        for axis in "xyz":
+            row[axis] = centre[axis]
     complete=len(used)==len(model['blocks'])==len(ref)
     totals={'reference':block_totals(reference,grade_unit,density),'model':block_totals(model['blocks'],grade_unit,density)}
     differences={k:totals['model'][k]-totals['reference'][k] for k in ('volume_m3','tonnes','contained_metal_tonnes') if totals['model'][k] is not None and totals['reference'][k] is not None}
     errors=[r['error'] for r in rows if 'error' in r]
+    domains = compare_domains(reference, model['blocks'], grade_unit, density) if 'domain' in reference[0] else []
+    unmatched = [i for i in range(len(xyz)) if i not in used]
     return {'source_name':path.name,'reference_sha256':hashlib.sha256(raw).hexdigest(),'model_run_sha256':model.get('run_sha256'),
             'coordinate_tolerance':coordinate_tolerance,'grade_absolute':grade_absolute,'grade_relative':grade_relative,
             'reference_count':len(ref),'model_count':len(model['blocks']),'complete_coverage':complete,
@@ -84,6 +97,7 @@ def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,gr
             'grade_unit':grade_unit,'fallback_density_t_m3':density,'geometry_relative':geometry_relative,
             'checked_fields':['x','y','z','grade']+[k for k in ('dx','dy','dz','density','domain') if k in reference[0]],
             'totals':totals,'total_differences':differences,
+            'domain_balance':domains,'unmatched_model_indices':unmatched,
             'grade_error_summary':{'count':len(errors),'bias':sum(errors)/len(errors) if errors else None,'rmse':math.sqrt(sum(e*e for e in errors)/len(errors)) if errors else None,'max_absolute':max(map(abs,errors),default=None)},
             'scope':'Centre, dimensions and optional attributes; not mesh overlap, orientation or geological validity',
             'independent_review_verified':False,'review_status':'PENDING — external provenance, real-deposit authorization and qualified geologist sign-off required'}
@@ -104,22 +118,132 @@ def block_totals(blocks,grade_unit=None,density=None):
         if grade is not None and weight is not None:
             estimated_tonnes.append(weight)
             if factor is not None:metals.append(weight*grade*factor)
+    known_mass = len(estimated_tonnes) == len(blocks)-unestimated
+    estimated = math.fsum(estimated_tonnes) if known_mass else None
+    mean_grade = None
+    if estimated:
+        weighted = math.fsum(b["grade"]*w for b,w in zip(blocks,tonnes)
+                             if b.get("grade") is not None)
+        mean_grade = weighted/estimated
     return {'blocks':len(blocks),'unestimated_blocks':unestimated,
             'volume_m3':math.fsum(volumes) if all(v is not None for v in volumes) else None,
             'tonnes':math.fsum(tonnes) if all(v is not None for v in tonnes) else None,
-            'estimated_tonnes':math.fsum(estimated_tonnes),
+            'estimated_tonnes':estimated,'mean_grade':mean_grade,
             'contained_metal_tonnes':math.fsum(metals) if factor is not None and len(metals)==len(blocks)-unestimated else None,
             'metal_scope':'estimated blocks only; unestimated material excluded, not assigned zero grade'}
 
 
-def write_comparison_report(path,result):
-    """Escaped, standalone review report; JSON remains available for automation."""
+def compare_domains(reference, blocks, unit, density):
+    """Independently group the two inventories, including missing and new domains."""
+    from collections import defaultdict
+    sides = [defaultdict(list), defaultdict(list)]
+    for groups, items in zip(sides, (reference, blocks)):
+        for block in items:
+            code = block.get("domain")
+            groups["" if code is None else str(code)].append(block)
+    result = []
+    for code in sorted(set(sides[0]) | set(sides[1])):
+        a, b = [block_totals(groups[code], unit, density) for groups in sides]
+        row = {"domain": code}
+        for key in ("blocks", "unestimated_blocks", "volume_m3", "tonnes", "estimated_tonnes",
+                    "mean_grade", "contained_metal_tonnes"):
+            row["reference_"+key] = a[key]
+            row["model_"+key] = b[key]
+            row["delta_"+key] = None if None in (a[key], b[key]) else b[key]-a[key]
+        result.append(row)
+    return result
+
+
+def discrepancy_preview(model, result):
+    """Only model-side discrepancies have reviewable block geometry."""
+    flags = {idx: 4 for idx in result["unmatched_model_indices"]}
+    for row in result["rows"]:
+        if row["passed"] or "model_index" not in row:
+            continue
+        if not all(row["checks"].values()):
+            code = 3
+        elif row["status"] == "unestimated":
+            code = 2
+        else:
+            code = 0 if row["error"] < 0 else 1
+        flags[row["model_index"]] = code
+    if not flags:
+        return None
+    selected = [model["blocks"][i] for i in flags]
+    return dict(kind="blocks", source_index=np.asarray(list(flags), dtype=np.int64),
+                source_points=len(model["blocks"]), matched_before_sampling=len(flags), stride=1,
+                xyz=np.array([[b[k] for k in "xyz"] for b in selected], dtype=float),
+                sizes=np.array([[b[k] for k in ("dx", "dy", "dz")] for b in selected], dtype=float),
+                grid_angles=model.get("grid_angles", [90, 0, 0]),
+                grade=np.asarray(list(flags.values()), dtype=float), scalar_title="Review",
+                categories={0:"Low", 1:"High", 2:"NULL", 3:"Attributes", 4:"Unmatched"})
+
+
+def write_comparison_report(path, result):
+    """Self-contained report. Keep all machine-readable precision in JSON."""
     from .core import atomic_write
-    encoded=json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
-    if Path(path).suffix.lower()=='.json':atomic_write(path,encoded);return
-    rows=''.join('<tr>'+''.join('<td>'+html.escape(str(row.get(k,'')))+'</td>' for k in ('reference_row','status','expected','actual','error','checks','passed'))+'</tr>' for row in result['rows'])
-    summary={k:v for k,v in result.items() if k!='rows'}
-    atomic_write(path,'<!doctype html><html lang="mn"><meta charset="utf-8"><title>RAINYMINE — Reference comparison</title><style>body{font:15px system-ui;margin:32px;color:#101c2c}table{border-collapse:collapse}td,th{border:1px solid #9aa6b2;padding:8px}pre{white-space:pre-wrap}</style><h1>RAINYMINE — Хараат бус хяналтад өгөх тоон харьцуулалт</h1><p>Тоон харьцуулалт нь ордын баталгаажуулалт биш. Эх сурвалж, нэгж, CRS, геологийн тайлбар, мэргэжилтний хяналт шаардлагатай.</p><pre>'+html.escape(json.dumps(summary,ensure_ascii=False,indent=2,allow_nan=False))+'</pre><table><tr><th>Row</th><th>Status</th><th>Reference</th><th>Model</th><th>Error</th><th>Checks</th><th>Pass</th></tr>'+rows+'</table></html>')
+    if Path(path).suffix.lower() == ".json":
+        atomic_write(path, json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+        return
+
+    def value(v):
+        if v is None:
+            return "—"
+        if isinstance(v, float):
+            return f"{v:,.9g}"
+        return html.escape(str(v))
+
+    def table(items, fields):
+        header = "".join(f"<th>{value(name)}</th>" for _, name in fields)
+        parts = [f"<div class='scroll'><table><thead><tr>{header}</tr></thead><tbody>"]
+        for row in items:
+            state = "bad" if row.get("passed") is False else ""
+            cells = "".join(f"<td>{value(row.get(k))}</td>" for k, _ in fields)
+            parts.append(f"<tr class='{state}'>{cells}</tr>")
+        parts.append("</tbody></table></div>")
+        return "".join(parts)
+
+    state = "Хүлцэлд багтсан" if result["numerical_pass"] else "Зөрүүг шалгана уу"
+    unmatched = len(result["unmatched_model_indices"])
+    errors = sum(not row["passed"] for row in result["rows"])
+    unit = value(result["grade_unit"])
+    totals = [dict(source=label, **result["totals"][key])
+              for label, key in [("Жишиг", "reference"), ("Загвар", "model")]]
+    measures = [("volume_m3", "Эзлэхүүн (м³)"), ("tonnes", "Тонн"),
+                ("mean_grade", f"Агуулга ({unit})"), ("contained_metal_tonnes", "Металл (т)")]
+    fields = [("source", "Эх үүсвэр"), ("blocks", "Блок"), ("unestimated_blocks", "Үнэлээгүй")]
+    body = f"""<!doctype html><html lang="mn"><meta charset="utf-8">
+<title>RAINYMINE · Блокийн харьцуулалт</title>
+<style>
+body{{font:15px/1.55 system-ui,sans-serif;margin:3vw;color:#102b40}}
+header{{padding:22px;background:#103448;color:white;border-radius:10px}}
+h1{{font-size:24px;margin:8px 0}}h2{{font-size:19px;margin-top:28px}}
+small{{color:#a2e3db;letter-spacing:1px}}table{{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}}
+td,th{{border-bottom:1px solid #dce6eb;text-align:right;padding:9px;white-space:nowrap}}
+th{{background:#ecf4f6;position:sticky;top:0}}td:first-child,th:first-child{{text-align:left}}
+.bad{{background:#fff3e7}}.scroll{{overflow:auto;max-height:66vh}}summary{{cursor:pointer;color:#00756b}}
+pre{{white-space:pre-wrap;overflow-wrap:anywhere}}@media print{{.scroll{{max-height:none;overflow:visible}}}}
+</style><header><small>RAINYMINE · {value(result["source_name"])}</small>
+<h1>{state}</h1>Жишиг дэх зөрүүтэй мөр {errors:,} · Загварын хосгүй блок {unmatched:,}</header>
+<p>Эх сурвалж, нэгж, координатын систем, ордын геологийн тайлбарыг хараат бус мэргэжилтэн шалгана.
+Агуулгыг үнэлсэн тонноор жигнэв. Хоосон утгыг зураасаар тэмдэглэв.</p>
+<h2>Нийт дүн</h2>{table(totals, fields+measures)}"""
+    if result["domain_balance"]:
+        rows = []
+        for row in result["domain_balance"]:
+            for prefix, label in (("reference","Жишиг"),("model","Загвар"),("delta","Зөрүү")):
+                rows.append(dict(domain=row["domain"], source=label, **{
+                    k:row[prefix+"_"+k] for k,_ in fields[1:]+measures}))
+        body += "<h2>Домэйн · загвараас жишгийг хассан зөрүү</h2>"
+        body += table(rows, [("domain","Домэйн")]+fields+measures)
+    meta = {k:v for k,v in result.items() if k not in ("rows","domain_balance","totals")}
+    body += "<details><summary>Эх үүсвэр, хүлцэл ба хосгүй блокийн индекс</summary><pre>"
+    body += html.escape(json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False))
+    body += "</pre></details><h2>Блок тус бүрийн дүн</h2>"
+    body += table(result["rows"], [("reference_row","CSV мөр"),("model_index","Блок"),
+                  ("x","X"),("y","Y"),("z","Z"),("status","Төлөв"),("expected","Жишиг"),
+                  ("actual","Загвар"),("error","Зөрүү"),("checks","Шалгалт"),("passed","Тэнцсэн")])
+    atomic_write(path, body + "</html>")
 
 
 def compare_block_geometry(model,path,reference_angles,coordinate_tolerance=.001,dimension_tolerance=.001,grade_absolute=.001,grade_relative=.01,cancel=None):
