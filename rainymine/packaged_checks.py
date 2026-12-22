@@ -212,12 +212,18 @@ def verify_professional_ui(window):
              'source_index':np.array([100,200],dtype=np.int64),'source_points':2,'matched_before_sampling':2,
              'stride':1,'grid_angles':[35.,-10.,15.]}
     dialog=LargePreviewFactory.show(window,payload,'Smoke native GPU instancing')
-    QApplication.processEvents();poly,origin,renderer,mapper,actor,widget,data=dialog.pipeline
-    assert isinstance(mapper,vtk.vtkGlyph3DMapper) and mapper.GetUseSelectionIds()
-    widget.GetRenderWindow().Render()
-    capture=vtk.vtkWindowToImageFilter();capture.SetInput(widget.GetRenderWindow());capture.ReadFrontBufferOff();capture.Update()
-    assert capture.GetOutput().GetNumberOfPoints()>0
-    dialog.close();QApplication.processEvents();assert not window._preview_dialogs
+    try:
+        QApplication.processEvents()
+        poly,origin,renderer,mapper,actor,widget,data,lookup,legend=dialog.pipeline
+        assert isinstance(mapper,vtk.vtkGlyph3DMapper) and mapper.GetUseSelectionIds()
+        assert mapper.GetLookupTable() == lookup and legend.GetLookupTable() == lookup
+        widget.GetRenderWindow().Render()
+        capture=vtk.vtkWindowToImageFilter();capture.SetInput(widget.GetRenderWindow());capture.ReadFrontBufferOff();capture.Update()
+        assert capture.GetOutput().GetNumberOfPoints()>0
+    finally:
+        dialog.close()
+        QApplication.processEvents()
+    assert not window._preview_dialogs
     previous=window.active_layer
     key=next((key for key in window.scene.actors if key.startswith('mesh_')),None)
     if key:
