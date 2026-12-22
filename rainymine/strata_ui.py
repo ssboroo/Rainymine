@@ -312,7 +312,8 @@ class StrataTools:
                 ("Заагийн хяналт", "grid", self.strata_validate),
                 ("Цооног төлөвлөх", "holes", self.strata_plan),
                 ("Домэйнээр тонн тооцох", "cube", self.strata_tonnage),
-                ("Давхаргын биет үүсгэх", "cube", self.strata_solids)]):
+                ("Давхаргын биет үүсгэх", "cube", self.strata_solids),
+                ("Давхаргыг дискэнд тооцох", "grid", self.strata_disk)]):
             button = RibbonButton()
             button.setText(name)
             button.setProperty("commandSource", name)
@@ -381,6 +382,39 @@ class StrataTools:
             self.show_rows(label("Биет ба блокийн эзлэхүүн (м³)", "Solid and grid volumes (m³)"), rows)
 
         self.launch_task(tr("Давхаргын биет үүсгэх"), lambda cancel: build_solids(source, cancel), apply)
+
+    def strata_disk(self):
+        from PySide6.QtWidgets import QFileDialog
+        from .strata_disk import create_strata_store
+        project = self.project
+        link = project.workspace.get("linked_strata") or {}
+        if link.get("state") != "current":
+            raise ValueError(tr("Эхлээд давхаргын загвараа шинэчилнэ үү."))
+        if not project.crs_code:
+            raise ValueError(label("Метрийн проекцтой CRS код хэрэгтэй.",
+                                   "A projected metre CRS code is required."))
+        settings = link["recipe"].get("estimate")
+        if settings and settings["method"] != "idw":
+            raise ValueError(label("IDW эсвэл зөвхөн геологи сонгон загвараа шинэчилнэ үү.",
+                                   "Rebuild using IDW or geology only."))
+        title = tr("Давхаргыг дискэнд тооцох")
+        values = self.params(title + label(" · Тогтмол тор, дээд тал нь 10 сая блок",
+                                            " · Regular grid, up to 10 million cells"),
+                             {"NX": 100, "NY": 100, "NZ": 100})
+        if not values:
+            return
+        counts = [int(values["N"+a]) for a in "XYZ"]
+        path, _ = QFileDialog.getSaveFileName(self, title, "Strata.rmdb",
+                                                "RAINYMINE block database (*.rmdb)")
+        if not path:
+            return
+
+        def apply(report):
+            self.link_disk(report["path"])
+            self.show_rows(title + " · UNCLASSIFIED", [report])
+
+        self.launch_task(title, lambda cancel, progress: create_strata_store(
+            project, path, counts, cancel, progress), apply, with_progress=True)
 
     def strata_validate(self):
         source = self.project

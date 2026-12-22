@@ -123,6 +123,8 @@ class DiskModel:
         return True
 
     def estimate_idw(self,samples,radius=100.,neighbors=12,minimum=3,power=2.,cancel=None):
+        if "strata_snapshot" in self.meta:
+            raise ValueError("Use Evaluate strata to disk to preserve rock and fault barriers.")
         finite(radius,power)
         if radius<=0 or power<=0 or type(neighbors)!=int or type(minimum)!=int or not 1<=minimum<=neighbors<=128:raise ValueError('Invalid search settings')
         values=np.asarray(samples,dtype=np.float64)
@@ -157,10 +159,19 @@ class DiskModel:
     def totals(self,cutoff=None):
         if cutoff is not None:finite(cutoff)
         where='WHERE grade>=?' if cutoff is not None else ''
-        row=self.db.execute('SELECT count(*),sum(grade IS NULL),sum(dx*dy*dz),sum(CASE WHEN density IS NULL THEN 1 ELSE 0 END),sum(dx*dy*dz*density),sum(CASE WHEN grade IS NOT NULL THEN dx*dy*dz*density END),sum(dx*dy*dz*density*grade) FROM blocks '+where,() if cutoff is None else (cutoff,)).fetchone()
-        n,unknown,volume,missing_density,tonnes,estimated_tonnes,weighted=row
+        row=self.db.execute('''SELECT count(*), sum(grade IS NULL), sum(dx*dy*dz),
+            sum(density IS NULL), sum(dx*dy*dz*density),
+            sum(CASE WHEN grade IS NOT NULL THEN dx*dy*dz*density END),
+            sum(dx*dy*dz*density*grade), sum(grade IS NOT NULL AND density IS NULL)
+            FROM blocks '''+where,() if cutoff is None else (cutoff,)).fetchone()
+        n,unknown,volume,missing_density,tonnes,estimated_tonnes,weighted,missing_mass=row
         factor=.01 if self.meta['grade_unit']=='%' else 1e-6
-        return {'blocks':n,'unestimated_blocks':unknown or 0,'volume_m3':volume or 0.,'tonnes':None if missing_density else (tonnes or 0.),'estimated_tonnes':estimated_tonnes or 0.,'contained_metal_tonnes':None if missing_density else (weighted or 0.)*factor,'grade_unit':self.meta['grade_unit'],'cutoff':cutoff,'metal_scope':'estimated blocks only','classification':'UNCLASSIFIED'}
+        return {'blocks':n,'unestimated_blocks':unknown or 0,'volume_m3':volume or 0.,
+                'tonnes':None if missing_density else (tonnes or 0.),
+                'estimated_tonnes':None if missing_mass else (estimated_tonnes or 0.),
+                'contained_metal_tonnes':None if missing_mass else (weighted or 0.)*factor,
+                'grade_unit':self.meta['grade_unit'],'cutoff':cutoff,
+                'metal_scope':'estimated blocks only','classification':'UNCLASSIFIED'}
 
     def preview(self,maximum=100000):
         if type(maximum)!=int or not 1<=maximum<=250000:raise ValueError('Invalid preview size')

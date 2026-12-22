@@ -357,6 +357,7 @@ CATALOG.update({
     'Өрөмдлөгөөс давхарга үүсгэх':'Build from drillholes',
     'Давхарга шинэчлэх':'Rebuild strata',
     'Давхаргын биет үүсгэх':'Build strata solids',
+    'Давхаргыг дискэнд тооцох':'Evaluate strata to disk',
     'Заагийн хяналт':'Validate contacts',
     'Огтлол ба тайлан':'Sections and results',
     'Цооног төлөвлөх':'Plan drillhole',

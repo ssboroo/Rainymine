@@ -162,7 +162,9 @@ class Estimator:
                 if self.method=='nearest':predictions.append(float(values[np.argmin(column)]));continue
                 weights=(column.min()/column)**self.power
                 predictions.append(float(np.dot(weights,values)/weights.sum()))
-            grade=float(np.mean(predictions));variance=None
+            # Positive IDW weights imply a convex mean. Rounding above the
+            # maximum (e.g. 100% assays) must not invalidate a valid block.
+            grade=float(np.clip(np.mean(predictions), values.min(), values.max()));variance=None
         elif self.method=='simple_kriging':
             sill=sum(self.variogram[:2]);n=len(candidate)
             covariance=sill-semivariance(xyz[:,None,:]-xyz[None,:,:])
