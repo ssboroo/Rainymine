@@ -205,12 +205,12 @@ class Window(QMainWindow):
         label,ok=QInputDialog.getItem(self,'Хадгалаагүй төсөл сэргээх','Нөөцөөс шинэ хуулбар нээнэ. Эх файл өөрчлөгдөхгүй.',labels,0,False)
         if not ok or not self.may_discard():return
         def restore():
-            project,_=self.recovery.read(entries[labels.index(label)]['path'])
+            project,_=self.recovery.adopt(entries[labels.index(label)]['path'])
             self.project=project;self.path=None;self.dirty=True
             if hasattr(self,'history'):
                 from .data_tools import History
                 self.history=History()
-            self.refresh();self.backup()
+            self.refresh()
             return True
         self.guard(restore)
     def import_data(self,kind):
