@@ -546,14 +546,19 @@ class Workbench(Window):
                     float(f['Grade relative tolerance']), self.project.grade_unit,
                     float(density) if density else None, float(f['Geometry relative tolerance']))
 
+            model_crs = self.project.crs_code
+
             def apply(result):
                 p = deepcopy(self.project)
                 p.workspace['external_benchmark'] = result
                 self.commit(p)
-                status = "PASS" if result["numerical_pass"] else "REVIEW"
+                status = "PASS" if (result["numerical_pass"] and
+                                    result["reference_metadata"]["status"] == "matched_declared") else "REVIEW"
                 unmatched = result["unmatched_model_indices"]
                 text = label("Зөрүү = загвар − жишиг. Хараат бус баталгаа хүлээгдэж байна.",
                              "Delta = model − reference. Independent review pending.")
+                if result["reference_metadata"]["status"] == "unverified":
+                    text += " " + label("Жишиг CRS/нэгж баталгаажаагүй.", "Reference CRS/grade unit unverified.")
                 totals = [dict(source=k, **v) for k, v in result["totals"].items()]
                 tables = [(label("Нийт", "Totals"), totals),
                           (label("Домэйн", "Domains"), result["domain_balance"]),
@@ -577,5 +582,5 @@ class Workbench(Window):
                         QMessageBox.information(self, title, label("Зөвхөн жишигт хосгүй мөр байна.",
                                                                    "Only reference rows are unmatched."))
 
-            self.launch_task(title, lambda cancel: compare_reference(model,path,*args,cancel=cancel), apply)
+            self.launch_task(title, lambda cancel: compare_reference(model,path,*args,cancel=cancel,model_crs=model_crs), apply)
         self.guard(run)

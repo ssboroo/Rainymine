@@ -18,7 +18,7 @@ def main():
     parser.add_argument('--output',help='Standalone .html or machine-readable .json report')
     args=parser.parse_args();project=load_project(args.project)
     if not project.workspace.get('block_model'):parser.error('Project has no block model')
-    result=compare_reference(project.workspace['block_model'],args.reference,args.coordinate_tolerance,args.grade_absolute,args.grade_relative,project.grade_unit,args.density,args.geometry_relative)
+    result=compare_reference(project.workspace['block_model'],args.reference,args.coordinate_tolerance,args.grade_absolute,args.grade_relative,project.grade_unit,args.density,args.geometry_relative,model_crs=project.crs_code)
     if args.output:write_comparison_report(args.output,result)
     print(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False))
     return 0 if result['numerical_pass'] else 1

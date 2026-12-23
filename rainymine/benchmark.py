@@ -33,8 +33,61 @@ def _unique_centre_matches(reference, model, tolerance, cancel=None):
     return matches
 
 
+class _ReferenceMetadata:
+    """Validate optional CSV declarations without guessing or converting units."""
+
+    fields = {"crs", "grade_unit"}
+
+    def __init__(self, fieldnames, model_crs, model_unit):
+        present = self.fields.intersection(fieldnames)
+        if present and present != self.fields:
+            raise ValueError("Reference CSV requires both crs and grade_unit columns")
+        self.declared = bool(present)
+        self.model_crs = model_crs
+        self.model_unit = model_unit
+        self.reference = None
+
+    def accept(self, row):
+        if not self.declared:
+            return
+        pair = (row["crs"].strip(), row["grade_unit"].strip())
+        if self.reference is not None:
+            if pair != self.reference:
+                raise ValueError("Reference CRS/grade unit must be consistent on every row")
+            return
+        if pair[1] not in ("%", "ppm", "g/t") or pair[1] != self.model_unit:
+            raise ValueError("Reference grade unit must match the project grade unit")
+        if not pair[0] or not self.model_crs or len(pair[0]) > 4096:
+            raise ValueError("Reference and project CRS must be explicitly declared")
+        from pyproj import CRS
+        from pyproj.exceptions import CRSError
+        try:
+            reference = CRS.from_user_input(pair[0])
+            model = CRS.from_user_input(self.model_crs)
+        except CRSError as exc:
+            raise ValueError("Invalid reference or project CRS") from exc
+        if reference != model:
+            raise ValueError("Reference CRS must match the project CRS")
+        for crs in (reference, model):
+            axes = crs.axis_info
+            if (not crs.is_projected or len(axes) != 2
+                    or any(a.unit_conversion_factor != 1.0 for a in axes)
+                    or {a.direction for a in axes} != {"east", "north"}):
+                raise ValueError("Reference comparison requires a 2D projected metre CRS")
+        self.reference = pair
+
+    def report(self):
+        return {
+            "status": "matched_declared" if self.reference else "unverified",
+            "project_crs": self.model_crs,
+            "project_grade_unit": self.model_unit,
+            "reference_crs": self.reference[0] if self.reference else None,
+            "reference_grade_unit": self.reference[1] if self.reference else None,
+        }
+
+
 def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,grade_relative=.01,
-                      grade_unit=None,density=None,geometry_relative=1e-6,*,cancel=None):
+                      grade_unit=None,density=None,geometry_relative=1e-6,*,cancel=None,model_crs=None):
     finite(coordinate_tolerance,grade_absolute,grade_relative)
     finite(geometry_relative)
     if coordinate_tolerance<=0 or min(grade_absolute,grade_relative,geometry_relative)<0:raise ValueError('Benchmark tolerance буруу.')
@@ -50,9 +103,11 @@ def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,gr
         reader=csv.DictReader(f)
         if not reader.fieldnames or len(set(reader.fieldnames))!=len(reader.fieldnames) or not {'x','y','z','grade'}<=set(reader.fieldnames):
             raise ValueError('Reference CSV x,y,z,grade баганатай байна.')
+        metadata = _ReferenceMetadata(reader.fieldnames, model_crs, grade_unit)
         reference=[]
         for row in reader:
             if None in row or any(v is None for v in row.values()):raise ValueError('Reference CSV баганын тоо зөрсөн.')
+            metadata.accept(row)
             values=[float(row[k]) for k in ('x','y','z')];finite(*values)
             grade=None if row['grade'].strip().upper() in ('','NULL','NONE') else float(row['grade'])
             if grade is not None:
@@ -115,6 +170,7 @@ def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,gr
             'coordinate_tolerance':coordinate_tolerance,'grade_absolute':grade_absolute,'grade_relative':grade_relative,
             'reference_count':len(ref),'model_count':len(model['blocks']),'complete_coverage':complete,
             'numerical_pass':complete and all(r['passed'] for r in rows),'rows':rows,
+            'reference_metadata':metadata.report(),
             'grade_unit':grade_unit,'fallback_density_t_m3':density,'geometry_relative':geometry_relative,
             'checked_fields':['x','y','z','grade']+[k for k in ('dx','dy','dz','density','domain') if k in reference[0]],
             'totals':totals,'total_differences':differences,
@@ -225,6 +281,9 @@ def write_comparison_report(path, result):
         return "".join(parts)
 
     state = "Хүлцэлд багтсан" if result["numerical_pass"] else "Зөрүүг шалгана уу"
+    metadata_status = result.get("reference_metadata", {}).get("status", "unverified")
+    metadata_note = ("Зарласан CRS ба агуулгын нэгж тохирсон." if metadata_status == "matched_declared"
+                     else "Жишиг CRS ба агуулгын нэгж баталгаажаагүй.")
     unmatched = len(result["unmatched_model_indices"])
     errors = sum(not row["passed"] for row in result["rows"])
     unit = value(result["grade_unit"])
@@ -246,7 +305,7 @@ th{{background:#ecf4f6;position:sticky;top:0}}td:first-child,th:first-child{{tex
 pre{{white-space:pre-wrap;overflow-wrap:anywhere}}@media print{{.scroll{{max-height:none;overflow:visible}}}}
 </style><header><small>RAINYMINE · {value(result["source_name"])}</small>
 <h1>{state}</h1>Жишиг дэх зөрүүтэй мөр {errors:,} · Загварын хосгүй блок {unmatched:,}</header>
-<p>Эх сурвалж, нэгж, координатын систем, ордын геологийн тайлбарыг хараат бус мэргэжилтэн шалгана.
+<p>{metadata_note} Эх сурвалж, нэгж, координатын систем, ордын геологийн тайлбарыг хараат бус мэргэжилтэн шалгана.
 Агуулгыг үнэлсэн тонноор жигнэв. Хоосон утгыг зураасаар тэмдэглэв.</p>
 <h2>Нийт дүн</h2>{table(totals, fields+measures)}"""
     if result["domain_balance"]:
@@ -267,7 +326,7 @@ pre{{white-space:pre-wrap;overflow-wrap:anywhere}}@media print{{.scroll{{max-hei
     atomic_write(path, body + "</html>")
 
 
-def compare_block_geometry(model,path,reference_angles,coordinate_tolerance=.001,dimension_tolerance=.001,grade_absolute=.001,grade_relative=.01,cancel=None):
+def compare_block_geometry(model,path,reference_angles,coordinate_tolerance=.001,dimension_tolerance=.001,grade_absolute=.001,grade_relative=.01,cancel=None,*,model_crs=None,grade_unit=None):
     """Compare externally supplied world centres/local dimensions/NULL grades.
 
     Reference angles use RAINYMINE ENU convention and must be established outside
@@ -287,10 +346,12 @@ def compare_block_geometry(model,path,reference_angles,coordinate_tolerance=.001
     keys=('x','y','z','dx','dy','dz','grade')
     if not reader.fieldnames or len(set(reader.fieldnames))!=len(reader.fieldnames) or not set(keys)<=set(reader.fieldnames):
         raise ValueError('Reference нь x,y,z,dx,dy,dz,grade header шаардлагатай.')
+    metadata = _ReferenceMetadata(reader.fieldnames, model_crs, grade_unit)
     reference=[]
     for line,row in enumerate(reader,2):
         if cancel and cancel():raise RuntimeError('Reference comparison cancelled.')
         if None in row or any(v is None for v in row.values()):raise ValueError(f'Reference мөр {line}: баганын тоо зөрсөн.')
+        metadata.accept(row)
         values=[float(row[k]) for k in keys[:6]];finite(*values)
         if min(values[3:])<=0:raise ValueError('Reference хэмжээ эерэг байна.')
         token=row['grade'].strip()
@@ -323,6 +384,7 @@ def compare_block_geometry(model,path,reference_angles,coordinate_tolerance=.001
     return {'reference_sha256':hashlib.sha256(raw).hexdigest(),'model_sha256':model_hash,'source_name':path.name,
             'reference_count':len(reference),'model_count':len(blocks),'complete_coverage':complete,
             'orientation_pass':orientation,'reference_angles':list(reference_angles),
+            'reference_metadata':metadata.report(),
             'coordinate_tolerance_m':coordinate_tolerance,'dimension_tolerance_m':dimension_tolerance,
             'grade_absolute':grade_absolute,'grade_relative':grade_relative,
             'reference_volume_m3':sum(v[3]*v[4]*v[5] for v,g in reference),
