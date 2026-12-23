@@ -35,6 +35,26 @@ class RecoveryTests(unittest.TestCase):
             for malformed in ([],dict(schema=1,saved_at='bad',project=Project().to_dict())):
                 bad.write_text(json.dumps(malformed));self.assertEqual(len(RecoveryStore(directory,'two').candidates()),1)
             with self.assertRaises(ValueError):store.read(Path(directory)/'other.txt')
+    def test_adopted_snapshot_is_cleared_after_successful_save_lifecycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);old=RecoveryStore(root,'old');project=demo()
+            source=old.write(project,root/'original.rmine')
+            current=RecoveryStore(root,'current')
+            restored,meta=current.adopt(source)
+            self.assertEqual(restored.to_dict(),project.to_dict())
+            self.assertEqual(meta['original_path'],str(root/'original.rmine'))
+            self.assertFalse(source.exists());self.assertTrue(current.path.exists())
+            current.clear()
+            self.assertFalse(current.path.exists())
+            self.assertEqual(RecoveryStore(root,'restart').candidates(),[])
+    def test_failed_adoption_preserves_the_only_good_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=RecoveryStore(root,'old').write(demo())
+            current=RecoveryStore(root,'current')
+            with patch('rainymine.recovery.atomic_write',side_effect=OSError('disk full')):
+                with self.assertRaises(OSError):current.adopt(source)
+            self.assertTrue(source.exists());self.assertFalse(current.path.exists())
+            self.assertEqual(len(RecoveryStore(root,'restart').candidates()),1)
     def test_legacy_project_versions_remain_readable(self):
         with tempfile.TemporaryDirectory() as directory:
             for version in (1,2,3):
