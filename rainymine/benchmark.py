@@ -11,6 +11,28 @@ from scipy.spatial import cKDTree
 from .core import finite
 
 
+def _unique_centre_matches(reference, model, tolerance, cancel=None):
+    """Return model indices only for isolated pairs within the inclusive radius.
+
+    Check both sides before assigning any row. Even a reference with several
+    candidates competes for each of them. Two nearest distances suffice to
+    detect ambiguity without materialising all pairs in a dense neighbourhood.
+    """
+    if cancel and cancel():
+        raise RuntimeError("Reference comparison cancelled.")
+    distances, indices = cKDTree(model).query(reference, k=2)
+    unique = (distances[:, 0] <= tolerance) & (distances[:, 1] > tolerance)
+    if cancel and cancel():
+        raise RuntimeError("Reference comparison cancelled.")
+    reverse, _ = cKDTree(reference).query(model, k=2)
+    matches = [None] * len(reference)
+    for row in np.flatnonzero(unique):
+        index = int(indices[row, 0])
+        if reverse[index, 1] > tolerance:
+            matches[row] = index
+    return matches
+
+
 def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,grade_relative=.01,
                       grade_unit=None,density=None,geometry_relative=1e-6,*,cancel=None):
     finite(coordinate_tolerance,grade_absolute,grade_relative)
@@ -50,18 +72,17 @@ def compare_reference(model,path,coordinate_tolerance=.01,grade_absolute=.001,gr
     ref=np.array([[r[k] for k in ('x','y','z')] for r in reference]);xyz=np.array([[b[a] for a in ('x','y','z')] for b in model['blocks']])
     if not np.isfinite(xyz).all():raise ValueError('Model coordinates must be finite')
     if len(np.unique(ref,axis=0))!=len(ref):raise ValueError('Reference coordinate давхардсан.')
-    tree=cKDTree(xyz);used=set();rows=[]
-    # A block claimed by two reference centres is ambiguous for both rows.
-    claims = cKDTree(ref).query_ball_point(xyz, coordinate_tolerance, return_length=True)
+    used=set();rows=[]
+    matches = _unique_centre_matches(ref, xyz, coordinate_tolerance, cancel)
     for i,r in enumerate(reference):
         if cancel and cancel():
             raise RuntimeError("Reference comparison cancelled")
-        matches=tree.query_ball_point(ref[i],coordinate_tolerance)
-        if len(matches)!=1 or claims[matches[0]] != 1:
+        index = matches[i]
+        if index is None:
             rows.append(dict(reference_row=i+2, status='ambiguous_or_missing_coordinate',
                              x=r['x'], y=r['y'], z=r['z'], expected=r['grade'], passed=False))
             continue
-        index=matches[0];used.add(index);block=model['blocks'][index];observed=block.get('grade')
+        used.add(index);block=model['blocks'][index];observed=block.get('grade')
         checks={}
         for key in ('dx','dy','dz','density'):
             if key in r:
@@ -279,16 +300,17 @@ def compare_block_geometry(model,path,reference_angles,coordinate_tolerance=.001
         if len(reference)>50000:raise ValueError('Reference 50000 мөрөөс их.')
     blocks=model.get('blocks',[])
     if not reference or not blocks or len(blocks)>50000:raise ValueError('Reference/model блокийн тоо буруу.')
-    xyz=np.array([[b[k] for k in 'xyz'] for b in blocks]);tree=cKDTree(xyz)
-    if len(np.unique(np.array([r[0][:3] for r in reference]),axis=0))!=len(reference):
+    xyz=np.array([[b[k] for k in 'xyz'] for b in blocks])
+    ref = np.array([r[0][:3] for r in reference])
+    if len(np.unique(ref,axis=0))!=len(reference):
         raise ValueError('Reference төв давхардсан.')
     rows=[];used=set()
-    for line,(values,grade) in enumerate(reference,2):
+    matches = _unique_centre_matches(ref, xyz, coordinate_tolerance, cancel)
+    for line, ((values, grade), index) in enumerate(zip(reference, matches), 2):
         if cancel and cancel():raise RuntimeError('Reference comparison cancelled.')
-        matches=tree.query_ball_point(values[:3],coordinate_tolerance)
-        if len(matches)!=1 or matches[0] in used:
+        if index is None:
             rows.append({'reference_row':line,'passed':False,'status':'ambiguous_or_missing_coordinate'});continue
-        index=matches[0];used.add(index);block=blocks[index]
+        used.add(index);block=blocks[index]
         size_error=max(abs(block[k]-values[i+3]) for i,k in enumerate(('dx','dy','dz')))
         actual=block.get('grade')
         grade_pass=actual is grade if actual is None or grade is None else abs(actual-grade)<=grade_absolute+grade_relative*abs(grade)
