@@ -52,7 +52,9 @@ class RecoveryStore:
     def adopt(self, path):
         """Move a validated snapshot into this session without losing the source."""
         source = Path(path)
-        if source in (self.path, self.previous):
+        # An alternate spelling of a current-session path (relative path,
+        # "..", or an alias) must not be adopted and then unlinked.
+        if source.resolve() in (self.path.resolve(), self.previous.resolve()):
             raise ValueError('Recovery already belongs to this session')
         project, document = self.read(source)
         self.write(project, document.get('original_path'))

@@ -55,6 +55,17 @@ class RecoveryTests(unittest.TestCase):
                 with self.assertRaises(OSError):current.adopt(source)
             self.assertTrue(source.exists());self.assertFalse(current.path.exists())
             self.assertEqual(len(RecoveryStore(root,'restart').candidates()),1)
+    def test_adoption_rejects_aliased_current_and_previous_snapshots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);store=RecoveryStore(root,'current')
+            store.write(Project(name='Previous'));store.write(Project(name='Current'))
+            before={path:path.read_bytes() for path in (store.path,store.previous)}
+            for path in before:
+                with self.subTest(path=path.name):
+                    alias=root/'..'/root.name/path.name
+                    with self.assertRaisesRegex(ValueError,'already belongs'):
+                        store.adopt(alias)
+                    self.assertEqual({p:p.read_bytes() for p in before},before)
     def test_legacy_project_versions_remain_readable(self):
         with tempfile.TemporaryDirectory() as directory:
             for version in (1,2,3):
@@ -201,13 +212,44 @@ class FoundationUI(unittest.TestCase):
         return WorkspaceLayoutTests.make_window(self)
     def test_unsaved_backup_restore_and_successful_save_clears_own_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
-            window=self.window();window.recovery=RecoveryStore(directory,'ui');window.path=None;window.project.name='Хадгалаагүй';window.dirty=True;window.backup()
-            old=RecoveryStore(directory,'old');old.write(Project(name='Restored'))
-            with patch('rainymine.ui.QInputDialog.getItem',side_effect=lambda *args:(args[3][0],True)),patch.object(window,'may_discard',return_value=True):window.recover_project()
+            root=Path(directory)
+            window=self.window();window.recovery=RecoveryStore(root,'ui');window.path=None;window.project.name='Хадгалаагүй';window.dirty=True;window.backup()
+            original=root/'original.rmine';save_project(original,Project(name='Original'))
+            original_bytes=original.read_bytes()
+            old=RecoveryStore(root,'old');old.write(Project(name='Restored'),original)
+            unrelated=RecoveryStore(root,'unrelated');unrelated.write(Project(name='Unrelated'))
+            unrelated_bytes=unrelated.path.read_bytes()
+            def choose_restored(*args):
+                return next(label for label in args[3] if label.endswith(' · old')),True
+            with patch('rainymine.ui.QInputDialog.getItem',side_effect=choose_restored),patch.object(window,'may_discard',return_value=True):window.recover_project()
             self.assertEqual(window.project.name,'Restored');self.assertIsNone(window.path);self.assertTrue(window.dirty)
-            destination=Path(directory)/'saved.rmine'
+            self.assertFalse(old.path.exists())
+            backup,metadata=window.recovery.read(window.recovery.path)
+            self.assertEqual(backup.name,'Restored');self.assertEqual(metadata['original_path'],str(original))
+            destination=root/'saved.rmine'
             with patch('rainymine.ui.QFileDialog.getSaveFileName',return_value=(str(destination),'*.rmine')):self.assertTrue(window.save())
-            self.assertFalse(window.recovery.path.exists());self.assertEqual(load_project(destination).name,'Restored');self.assertTrue(old.path.exists())
+            self.assertFalse(window.recovery.path.exists());self.assertFalse(window.recovery.previous.exists())
+            self.assertEqual(load_project(destination).name,'Restored')
+            self.assertEqual(original.read_bytes(),original_bytes)
+            self.assertEqual(unrelated.path.read_bytes(),unrelated_bytes)
+            self.assertEqual([e['path'] for e in RecoveryStore(root,'restart').candidates()],[unrelated.path])
+
+    def test_failed_adoption_in_ui_preserves_current_project_and_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            window=self.window();window.recovery=RecoveryStore(root,'ui');window.path=None;window.dirty=True;window.backup()
+            before=window.project.to_dict();history=window.history
+            current_bytes=window.recovery.path.read_bytes()
+            old=RecoveryStore(root,'old');source=old.write(Project(name='Restored'))
+            source_bytes=source.read_bytes()
+            with patch('rainymine.ui.QInputDialog.getItem',side_effect=lambda *args:(args[3][0],True)),patch.object(window,'may_discard',return_value=True),patch('rainymine.recovery.atomic_write',side_effect=OSError('disk full')),patch('rainymine.ui.QMessageBox.critical') as error:
+                window.recover_project()
+            error.assert_called_once()
+            self.assertEqual(window.project.to_dict(),before);self.assertIs(window.history,history)
+            self.assertIsNone(window.path);self.assertTrue(window.dirty)
+            self.assertEqual(window.recovery.path.read_bytes(),current_bytes)
+            self.assertEqual(source.read_bytes(),source_bytes)
+
     def test_native_disk_commands_and_new_labels_are_reachable(self):
         from PySide6.QtGui import QAction
         from rainymine.i18n import tr
