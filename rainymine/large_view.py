@@ -63,6 +63,50 @@ def preview_polydata(payload):
     return poly,origin
 
 
+def preview_mapper(poly,payload):
+    """Native display pipeline shared by the interactive viewer and regression tests."""
+    import vtk
+    from .spatial import search_basis
+    if payload.get('kind')=='blocks':
+        source=vtk.vtkCubeSource();source.Update()
+        basis=search_basis(*payload.get('grid_angles',[90,0,0]))
+        # Per-instance dimensions scale before source rotation. Source rotation
+        # is only correct for equal XYZ scales, so use orientation per instance.
+        mapper=vtk.vtkGlyph3DMapper();mapper.SetSourceConnection(source.GetOutputPort());mapper.SetInputData(poly);mapper.SetScaleArray('size');mapper.SetScaleModeToScaleByVectorComponents();mapper.SetScaleFactor(1);mapper.OrientOff();mapper.SetSelectionIdArray('source_index');mapper.UseSelectionIdsOn()
+        if not np.allclose(basis,np.eye(3),atol=1e-8):
+            # VTK accepts per-instance quaternion orientations, scalar first.
+            from scipy.spatial.transform import Rotation
+            from vtk.util.numpy_support import numpy_to_vtk
+            q=Rotation.from_matrix(basis).as_quat();quaternions=np.tile([q[3],q[0],q[1],q[2]],(poly.GetNumberOfPoints(),1));array=numpy_to_vtk(quaternions,deep=False);array.SetName('orientation');poly.GetPointData().AddArray(array)
+            poly._numpy_buffers += (quaternions,)
+            mapper.SetOrientationArray('orientation');mapper.SetOrientationModeToQuaternion();mapper.OrientOn()
+    else:
+        mapper=vtk.vtkPointGaussianMapper();mapper.SetInputData(poly);mapper.SetScaleFactor(0);mapper.EmissiveOff()
+    return mapper
+
+
+def source_outline(payload, origin):
+    """Non-pickable full-source envelope (only when the payload knows it)."""
+    if "source_bounds" not in payload:
+        return None
+    import vtk
+    bounds = np.asarray(payload["source_bounds"], dtype=float)
+    if bounds.shape != (6,) or not np.isfinite(bounds).all() or np.any(bounds[1::2] < bounds[::2]):
+        raise ValueError("Invalid source bounds")
+    local = bounds - np.repeat(origin, 2)
+    outline = vtk.vtkOutlineSource()
+    outline.SetBounds(*local)
+    mapper = vtk.vtkPolyDataMapper()
+    mapper.SetInputConnection(outline.GetOutputPort())
+    actor = vtk.vtkActor()
+    actor.SetMapper(mapper)
+    actor.GetProperty().SetColor(.18, .30, .38)
+    actor.GetProperty().SetOpacity(.65)
+    actor.GetProperty().SetLineWidth(1.5)
+    actor.PickableOff()
+    return actor
+
+
 def pick_blocks_ray(ray_origin,ray_direction,payload):
     """Vectorised world-space ray/oriented-box test, returning original source ID."""
     from .spatial import search_basis
@@ -94,7 +138,7 @@ def interaction_lod(poly,maximum=25000):
     """Bounded display-only thinning, preserving original IDs and all point arrays."""
     import vtk
     if type(maximum) is not int or maximum<1:raise ValueError('Positive LOD point budget required')
-    mask=vtk.vtkMaskPoints();mask.SetInputData(poly);mask.RandomModeOff();mask.SetOnRatio(max(1,math.ceil(poly.GetNumberOfPoints()/maximum)));mask.SetMaximumNumberOfPoints(maximum);mask.GenerateVerticesOn();mask.Update()
+    mask=vtk.vtkMaskPoints();mask.SetInputData(poly);mask.RandomModeOn();mask.SetRandomModeType(1);mask.SetRandomSeed(1);mask.SetMaximumNumberOfPoints(min(maximum,poly.GetNumberOfPoints()));mask.GenerateVerticesOn();mask.Update()
     return mask
 
 
@@ -104,35 +148,25 @@ class LargePreviewFactory:
         import vtk
         from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QPushButton,QCheckBox
         from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
-        from .spatial import search_basis
         from PySide6.QtCore import Qt
         from .strata_ui import label
         dialog=QDialog(parent);dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose,True);dialog.setWindowTitle(title);area=parent.screen().availableGeometry()
         dialog.resize(min(1100, int(area.width()*.92)), min(800, int(area.height()*.88)))
         layout=QVBoxLayout(dialog)
+        sampling = {
+            "all": label("Бүх блок", "All blocks"),
+            "regular_xyz": label("XYZ түүвэр · эх блокийн хэмжээ хэвээр", "XYZ sample · original block sizes"),
+            "id_intervals": label("ID интервалын түүвэр · бүрэн орон зайн хамрах хүрээ баталгаагүй",
+                                  "ID interval sample · full spatial coverage not guaranteed"),
+        }.get(payload.get("sampling"), label("Алхам", "Stride") + f" {payload['stride']}")
+        if "source_bounds" in payload:
+            sampling += label(" · Хүрээ = эх загварын хил", " · Outline = source bounds")
         summary = QLabel(label("Эх", "Source") + f" {payload['source_points']:,}    ·    " +
                          label("Шүүсэн", "Matched") + f" {payload['matched_before_sampling']:,}    ·    " +
-                         label("Харагдаж буй", "Visible") + f" {len(payload['xyz']):,}    ·    " +
-                         label("Алхам", "Stride") + f" {payload['stride']}")
+                         label("Дүрсэлсэн", "Rendered") + f" {len(payload['xyz']):,}    ·    " + sampling)
         summary.setWordWrap(True);layout.addWidget(summary);widget=QVTKRenderWindowInteractor(dialog);layout.addWidget(widget,1)
         poly,origin=preview_polydata(payload);renderer=vtk.vtkRenderer();renderer.SetBackground(.94,.97,.99);widget.GetRenderWindow().AddRenderer(renderer)
-        if payload.get('kind')=='blocks':
-            source=vtk.vtkCubeSource();source.Update()
-            basis=search_basis(*payload.get('grid_angles',[90,0,0]));matrix=vtk.vtkMatrix4x4();matrix.Identity()
-            for i in range(3):
-                for j in range(3):matrix.SetElement(i,j,basis[i,j])
-            # Per-instance dimensions scale before source rotation. Source rotation
-            # is only correct for equal XYZ scales, so use orientation per instance.
-            mapper=vtk.vtkGlyph3DMapper();mapper.SetSourceConnection(source.GetOutputPort());mapper.SetInputData(poly);mapper.SetScaleArray('size');mapper.SetScaleModeToScaleByVectorComponents();mapper.SetScaleFactor(1);mapper.OrientOff();mapper.SetSelectionIdArray('source_index');mapper.UseSelectionIdsOn()
-            if not np.allclose(basis,np.eye(3),atol=1e-8):
-                # VTK accepts per-instance quaternion orientations, scalar first.
-                from scipy.spatial.transform import Rotation
-                from vtk.util.numpy_support import numpy_to_vtk
-                q=Rotation.from_matrix(basis).as_quat();quaternions=np.tile([q[3],q[0],q[1],q[2]],(poly.GetNumberOfPoints(),1));array=numpy_to_vtk(quaternions,deep=False);array.SetName('orientation');poly.GetPointData().AddArray(array)
-                poly._numpy_buffers += (quaternions,)
-                mapper.SetOrientationArray('orientation');mapper.SetOrientationModeToQuaternion();mapper.OrientOn()
-        else:
-            mapper=vtk.vtkPointGaussianMapper();mapper.SetInputData(poly);mapper.SetScaleFactor(0);mapper.EmissiveOff()
+        mapper=preview_mapper(poly,payload)
         values=np.asarray(payload.get('grade',payload.get('intensity',payload['xyz'][:,2])),dtype=float)
         known=values[np.isfinite(values)];limits=(float(known.min()),float(known.max())) if len(known) else (0.,1.)
         if limits[0]==limits[1]:limits=(limits[0],limits[0]+1)
@@ -144,6 +178,9 @@ class LargePreviewFactory:
                 lookup.SetTableValue(i,*colorsys.hsv_to_rgb((i*.61803398875)%1,.65,.85),1)
                 lookup.SetAnnotation(vtk.vtkVariant(float(code)),str(name))
         mapper.SetLookupTable(lookup);mapper.SetScalarRange(*limits);actor=vtk.vtkActor();actor.SetMapper(mapper);actor.GetProperty().SetPointSize(3);renderer.AddActor(actor)
+        envelope = source_outline(payload, origin)
+        if envelope is not None:
+            renderer.AddActor(envelope)
         legend=vtk.vtkScalarBarActor();legend.SetLookupTable(lookup);legend.SetTitle(payload.get('scalar_title') or ('Grade '+payload.get('grade_unit','') if payload.get('kind')=='blocks' else 'Value'))
         legend.SetWidth(.13);legend.SetHeight(.65);legend.SetPosition(.85,.2)
         from .scene import readable_text

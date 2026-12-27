@@ -16,6 +16,63 @@ from scipy.spatial import cKDTree
 from .core import finite
 
 
+def _interval_preview_ids(count, maximum):
+    """One deterministic ID per interval, avoiding fixed modulo aliasing."""
+    n = min(count, maximum)
+    if n == 0:
+        return np.empty(0, dtype=np.int64)
+    i = np.arange(n, dtype=np.int64)
+    low = i * count // n
+    high = (i + 1) * count // n
+    # Hash interval index; disjoint intervals guarantee distinct, ordered IDs.
+    jitter = ((i * 2654435761) ^ ((i + 1) * 2246822519)) % (high - low)
+    ids = low + jitter
+    if n > 1:
+        ids[0], ids[-1] = 0, count - 1
+    return ids
+
+
+def regular_preview_ids(counts, maximum):
+    """Bounded XYZ grid sampling; select real IDs, including outer grid layers.
+
+    Grid writer uses id = x + nx*(y + ny*z). No blocks are enlarged or
+    invented. Tiny budgets unable to include all corners use ID intervals.
+    """
+    if (len(counts) != 3 or any(type(n) is not int or n < 1 for n in counts)
+            or type(maximum) is not int or not 1 <= maximum <= 250000):
+        raise ValueError("Invalid regular preview grid/budget")
+    count = math.prod(counts)
+    if count <= maximum:
+        return np.arange(count, dtype=np.int64)
+    minimum = [min(n, 2) for n in counts]
+    if math.prod(minimum) > maximum:
+        return _interval_preview_ids(count, maximum)
+    lo, hi = 0., 1.
+    chosen = minimum
+    # Find a common relative sampling density, preserving at least two layers
+    # for each non-singleton axis. Then spend any useful leftover budget.
+    for _ in range(48):
+        mid = (lo + hi) / 2
+        axes = [min(n, max(m, int(n * mid))) for n, m in zip(counts, minimum)]
+        if math.prod(axes) <= maximum:
+            chosen, lo = axes, mid
+        else:
+            hi = mid
+    while True:
+        product = math.prod(chosen)
+        eligible = [i for i in range(3) if chosen[i] < counts[i]
+                    and product // chosen[i] * (chosen[i] + 1) <= maximum]
+        if not eligible:
+            break
+        axis = max(eligible, key=lambda i: counts[i] / chosen[i])
+        chosen[axis] += 1
+    x, y, z = [np.linspace(0, n - 1, num=k, dtype=np.int64)
+               for n, k in zip(counts, chosen)]
+    nx, ny, _ = counts
+    return (x[None, None, :] + nx * (y[None, :, None]
+            + ny * z[:, None, None])).ravel()
+
+
 class DiskModel:
     def __init__(self,path):
         self.path=Path(path)
@@ -192,15 +249,60 @@ class DiskModel:
                 'grade_unit':self.meta['grade_unit'],'cutoff':cutoff,
                 'metal_scope':'estimated blocks only','classification':'UNCLASSIFIED'}
 
-    def preview(self,maximum=100000):
+    def preview(self,maximum=100000,cancel=None):
         if type(maximum)!=int or not 1<=maximum<=250000:raise ValueError('Invalid preview size')
-        count=self.count();stride=max(1,math.ceil(count/maximum))
-        rows=self.db.execute('SELECT id,x,y,z,grade,dx,dy,dz FROM blocks WHERE id % ?=0 ORDER BY id',(stride,)).fetchall()
-        xyz=np.array([row[1:4] for row in rows],dtype=np.float64)
-        payload={'kind':'points','xyz':xyz,'source_index':np.array([r[0] for r in rows],dtype=np.int64),'source_points':count,'matched_before_sampling':count,'stride':stride,'crs':self.meta['crs'],'grade_unit':self.meta['grade_unit']}
+        if cancel and cancel():raise RuntimeError('Disk preview cancelled')
+        # Use one read snapshot and a cancellable scan; keep memory O(maximum).
+        own_transaction = not self.db.in_transaction
+        if own_transaction:self.db.execute('BEGIN')
+        if cancel:self.db.set_progress_handler(lambda: int(cancel()), 100000)
+        try:
+            count, first, last, unknown = self.db.execute(
+                'SELECT count(*),min(id),max(id),sum(grade IS NULL) FROM blocks').fetchone()
+            if count and (first != 0 or last != count-1):
+                raise ValueError('Block store IDs are not contiguous; verify store integrity')
+            counts = self.meta.get('counts')
+            regular = (isinstance(counts, list) and len(counts)==3
+                       and all(type(n) is int and n>0 for n in counts)
+                       and math.prod(counts)==count
+                       and self.meta.get('grid_kind')!='unstructured_axis_aligned')
+            corners = regular and maximum >= math.prod(min(n,2) for n in counts)
+            if count <= maximum:
+                sampling = 'all'
+                rows = self.db.execute('SELECT id,x,y,z,grade,dx,dy,dz FROM blocks ORDER BY id').fetchall()
+            else:
+                sampling = 'regular_xyz' if corners else 'id_intervals'
+                ids = regular_preview_ids(counts,maximum) if corners else _interval_preview_ids(count,maximum)
+                rows = []
+                # Primary-key lookups avoid materialising the entire grid;
+                # <=900 bind variables also works on older SQLite versions.
+                for start in range(0,len(ids),900):
+                    if cancel and cancel():raise RuntimeError('Disk preview cancelled')
+                    batch = ids[start:start+900].tolist()
+                    rows.extend(self.db.execute(
+                        'SELECT id,x,y,z,grade,dx,dy,dz FROM blocks WHERE id IN ('
+                        + ','.join('?' for _ in batch) + ') ORDER BY id',batch).fetchall())
+                if len(rows)!=len(ids):raise ValueError('Incomplete block preview; verify store integrity')
+            if cancel and cancel():raise RuntimeError('Disk preview cancelled')
+        except sqlite3.OperationalError:
+            if cancel and cancel():raise RuntimeError('Disk preview cancelled') from None
+            raise
+        finally:
+            if cancel:self.db.set_progress_handler(None,0)
+            if own_transaction:self.db.rollback()
+        xyz=np.array([row[1:4] for row in rows],dtype=np.float64).reshape(-1,3)
+        stride=max(1,math.ceil(count/maximum))
+        payload={'kind':'points','xyz':xyz,'source_index':np.array([r[0] for r in rows],dtype=np.int64),'source_points':count,'matched_before_sampling':count,'stride':stride,'sampling':sampling,'crs':self.meta['crs'],'grade_unit':self.meta['grade_unit']}
         if rows:
-            payload.update(kind='blocks',grade=np.array([r[4] if r[4] is not None else np.nan for r in rows]),sizes=np.array([r[5:8] for r in rows],dtype=float))
-            payload['unestimated_source_blocks']=self.db.execute('SELECT count(*) FROM blocks WHERE grade IS NULL').fetchone()[0]
+            sizes=np.array([r[5:8] for r in rows],dtype=float)
+            payload.update(kind='blocks',grade=np.array([r[4] if r[4] is not None else np.nan for r in rows]),sizes=sizes)
+            payload['unestimated_source_blocks']=unknown or 0
+            # Full bounds are valid only for all source rows or a regular
+            # grid with outer layers sampled. Other previews have no such claim.
+            if sampling=='all' or corners:
+                lower=(xyz-sizes/2).min(axis=0)
+                upper=(xyz+sizes/2).max(axis=0)
+                payload['source_bounds']=np.column_stack((lower,upper)).ravel().tolist()
         return payload
 
     def export_csv(self,path,cancel=None):

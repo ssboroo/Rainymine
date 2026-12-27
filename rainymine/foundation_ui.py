@@ -100,7 +100,9 @@ class FoundationTools:
     def disk_attach(self):
         if self._engineering_tasks:raise ValueError('Эхлээд ажиллаж буй тооцоог дуусгах эсвэл цуцална уу.')
         path,_=QFileDialog.getOpenFileName(self,'Дискэн блок сан холбох','','RAINYMINE block database (*.rmdb)')
-        if path:self.link_disk(path)
+        if path:
+            self.link_disk(path)
+            self._show_disk_preview(path)
 
     def disk_create(self):
         from .disk_model import DiskModel
@@ -173,13 +175,18 @@ class FoundationTools:
             self.launch_task('Дискэн тайлан…',work,lambda report:self.show_rows('Тонн / металл — ангилаагүй',[report]))
 
     def disk_preview(self):
+        path=self.disk_path()
+        if path:self._show_disk_preview(path)
+
+    def _show_disk_preview(self,path):
         from .disk_model import DiskModel
         from .large_view import LargePreviewFactory
-        path=self.disk_path()
-        if path:
-            def work(cancel):
-                with DiskModel(path) as store:return store.preview()
-            self.launch_task('Дискэн 3D preview…',work,lambda payload:LargePreviewFactory.show(self,payload,'Disk model · sampled preview'))
+        from .strata_ui import label
+        def work(cancel):
+            with DiskModel(path) as store:return store.preview(cancel=cancel)
+        title = label("Дискэн блок 3D", "Disk model 3D") + " · " + Path(path).name
+        self.launch_task(label("Дискэн 3D дүрсэлж байна…", "Loading disk 3D preview…"),
+                         work,lambda payload:LargePreviewFactory.show(self,payload,title))
 
     def disk_export(self):
         from .disk_model import DiskModel
