@@ -1027,10 +1027,11 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
             ('Тор', 'grid', self.toggle_coordinate_grid),
             ('Тасалж харах', 'section', self.toggle_cutaway),
             ('Блокийн ирмэг', 'cube', self.toggle_block_edges),
-            ('Камер сэргээх', 'expand', lambda value=False: self.scene.reset())):
+            ('Камер сэргээх', 'expand', lambda value=False: self.scene.reset()),
+            ('Дискэн блок 3D харах…', 'cube', lambda value=False: self.guard(self.disk_preview))):
             button = QToolButton();button.setText(text);button.setToolTip(text)
             button.setIcon(icon(kind));button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-            button.setCheckable(text != 'Камер сэргээх')
+            button.setCheckable(text in ('Тор','Тасалж харах','Блокийн ирмэг'))
             button.setChecked(text in ('Тор','Блокийн ирмэг'))
             button.clicked.connect(callback)
             bar.insertWidget(bar.count()-1, button)
