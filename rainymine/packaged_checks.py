@@ -11,7 +11,10 @@ from .benchmark import compare_reference
 def verify_licensing():
     # Ephemeral test key only: never trusted by the application's public registry.
     import base64
+    import hashlib
     import json
+    import re
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives import serialization
     from .licensing import LicenseManager, StateStore, TRIAL_SECONDS, canonical
@@ -21,6 +24,16 @@ def verify_licensing():
     public = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     now = [1800000000]
     with TemporaryDirectory() as folder:
+        # Load the same registry that the installed app will use. Do not
+        # activate a trial or touch the real user's license or registry.
+        shipped = LicenseManager(StateStore(Path(folder)/'bundled', False),
+                                 device='smoke-device', clock=lambda: now[0])
+        assert shipped.keys and 'smoke' not in shipped.keys
+        for name, encoded in shipped.keys.items():
+            raw = base64.b64decode(encoded, validate=True)
+            Ed25519PublicKey.from_public_bytes(raw)
+            if re.fullmatch(r'rainy-[0-9a-f]{20}', name):
+                assert name == 'rainy-' + hashlib.sha256(raw).hexdigest()[:20]
         manager = LicenseManager(StateStore(Path(folder), False), {'smoke': base64.b64encode(public).decode()}, 'smoke-device', lambda: now[0])
         assert manager.status().kind == 'not_started'
         assert manager.status(True).allowed
@@ -34,14 +47,31 @@ def verify_licensing():
         payload = {'schema': 1, 'product': 'RAINYMINE', 'key_id': 'smoke', 'license_id': 'packaged-smoke', 'customer': 'Smoke', 'device_id': manager.device, 'not_before': now[0], 'expires_at': now[0] + 86400}
         path = Path(folder) / 'smoke.rainylic'
         path.write_text(json.dumps({'payload': payload, 'signature': base64.b64encode(private.sign(canonical(payload))).decode()}))
+        try:
+            shipped.activate(path)
+        except ValueError:
+            assert shipped.status().kind == 'not_started'
+        else:
+            raise AssertionError('Bundled registry trusted an ephemeral test license')
         assert manager.activate(path).kind == 'licensed'
         assert manager.status().allowed
+        # Exercise replacement and restart in an isolated test store.
+        now[0] += 3600
+        end = now[0] + 30*86400
+        payload.update(license_id="packaged-renewal", not_before=now[0], expires_at=end)
+        path.write_text(json.dumps(dict(payload=payload,
+            signature=base64.b64encode(private.sign(canonical(payload))).decode())), encoding="utf-8")
+        assert manager.activate(path).expires == end
+        reopened = LicenseManager(StateStore(Path(folder), False), manager.keys,
+                                  manager.device, clock=lambda: now[0])
+        assert reopened.status().expires == end
 
 
 def verify(project):
     verify_licensing()
     verify_native_kernels()
     verify_foundations()
+    verify_linked_strata()
     from .cad import boolean_mesh
     from .mine_design import spiral_ramp,drill_ring
     from .formats import las_preview,read_dem
@@ -201,23 +231,102 @@ def verify_foundations():
     assert restored[0,2]==10
 
 
+def verify_linked_strata():
+    """Check SciPy triangulation, clipped solids and planned-hole picks in the EXE."""
+    from .core import Lithology
+    from .strata_analysis import predict_hole
+    from .strata_model import build_strata
+    from .strata_solids import build_solids
+    sample = Project()
+    for i, (x, y) in enumerate(((0, 0), (10, 0), (0, 10), (10, 10))):
+        name = str(i)
+        sample.collars.append(Collar(name, x, y, 10, 10))
+        sample.lithology.extend([Lithology(name, 0, 4, "A"), Lithology(name, 4, 10, "B")])
+    model, _ = build_strata(sample, dict(order=["A", "B"], bounds=[0, 0, 0, 10, 10, 10],
+                                          size=[5, 5, 2]))
+    solid, rows = build_solids(model)
+    assert abs(rows[0]["solid_m3"]-400) < 1e-7
+    assert abs(rows[1]["solid_m3"]-600) < 1e-7
+    intervals = predict_hole(solid, Collar("plan", 5, 5, 10, 10))
+    assert len(intervals) == 2 and abs(intervals[0]["to_m"]-4) < 1e-7
+
+
 def verify_professional_ui(window):
     """Real native renderer/box-widget checks, including frozen and installed EXEs."""
     import vtk
     import numpy as np
     from PySide6.QtWidgets import QApplication
     from .large_view import LargePreviewFactory
+    from .ribbon import RibbonButton
+    from .workflow import training_project
+    from .schedule_ui import ScheduleDialog
+    for index in range(window.ribbon.count()):
+        commands = window.ribbon.widget(index).findChildren(RibbonButton)
+        assert commands and all(b.property("iconKind") and not b.icon().isNull() for b in commands)
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "Давхарга ба хуваарь.rmine"
+        save_project(path, training_project())
+        from .strata_review import grade_review
+        from .implicit_domains import logged_surface
+        from .stockpile_plan import stockpile_plan
+        sample = load_project(path)
+        plan = sample.workspace["schedule"]
+        review = grade_review(sample, 5, 10)
+        assert len(review["summary"]) == 3
+        assert all(row["predicted"] for row in review["summary"])
+        model = sample.workspace["block_model"]
+        mesh, report = logged_surface(sample, "Хүдэржилт", model["bounds"], kernel="linear",
+                                      support_m=30, resolution=13)
+        assert report["contact_count"] and mesh["faces"]
+        rom = stockpile_plan(model, sample.grade_unit, density=2.7, cutoff=5, mining=20000,
+                             processing=5000, periods=8, haul=30000, storage=15000, reclaim=4000,
+                             price=100000, recovery=.9, mining_cost=2, milling_cost=3,
+                             haul_cost=.5, discount=.1)
+        assert rom["all_ore_processed"] and abs(rom["metal_balance_error_t"]) < 1e-8
+        assert len(plan["rows"]) == 40 and not plan["unscheduled"]
+        assert sum(r["mined_t"] for r in plan["period_balance"]) == 38000
+        assert sum(r["feed_t"] for r in plan["period_balance"]) == 12000
+        report = ScheduleDialog(window, plan)
+        report.show()
+        QApplication.processEvents()
+        assert report.tabs.widget(0).model().rowCount() == 8
+        report.close()
+        report.deleteLater()
+        from .device_check import desktop_snapshot, run_device_check, save_report
+        from .device_ui import DeviceDialog
+        import json
+        diagnostics = run_device_check(desktop_snapshot(window))
+        assert len(diagnostics["checks"]) == 6
+        assert all(c["status"] == "passed" for c in diagnostics["checks"] if c["key"] != "graphics")
+        if diagnostics["display"]["opengl"].get("renderer") and diagnostics["display"]["opengl"].get("version"):
+            assert diagnostics["checks_passed"]
+        assert not diagnostics["production_approved"]
+        save_report(Path(folder) / "device.json", diagnostics)
+        save_report(Path(folder) / "device.html", diagnostics)
+        assert json.loads((Path(folder) / "device.json").read_text(encoding="utf-8")) == diagnostics
+        dialog = DeviceDialog(window, diagnostics)
+        dialog.show()
+        QApplication.processEvents()
+        assert "38,000 t" in dialog.preview.toPlainText()
+        dialog.close()
+        dialog.deleteLater()
     payload={'kind':'blocks','xyz':np.array([[500000.,5300000.,1400.],[500020.,5300000.,1400.]]),
              'sizes':np.array([[10.,10.,10.],[10.,10.,10.]]),'grade':np.array([1.,2.]),
              'source_index':np.array([100,200],dtype=np.int64),'source_points':2,'matched_before_sampling':2,
              'stride':1,'grid_angles':[35.,-10.,15.]}
     dialog=LargePreviewFactory.show(window,payload,'Smoke native GPU instancing')
-    QApplication.processEvents();poly,origin,renderer,mapper,actor,widget,data=dialog.pipeline
-    assert isinstance(mapper,vtk.vtkGlyph3DMapper) and mapper.GetUseSelectionIds()
-    widget.GetRenderWindow().Render()
-    capture=vtk.vtkWindowToImageFilter();capture.SetInput(widget.GetRenderWindow());capture.ReadFrontBufferOff();capture.Update()
-    assert capture.GetOutput().GetNumberOfPoints()>0
-    dialog.close();QApplication.processEvents();assert not window._preview_dialogs
+    try:
+        QApplication.processEvents()
+        poly,origin,renderer,mapper,actor,widget,data,lookup,legend=dialog.pipeline
+        assert isinstance(mapper,vtk.vtkGlyph3DMapper) and mapper.GetUseSelectionIds()
+        assert mapper.GetLookupTable() == lookup and legend.GetLookupTable() == lookup
+        widget.GetRenderWindow().Render()
+        capture=vtk.vtkWindowToImageFilter();capture.SetInput(widget.GetRenderWindow());capture.ReadFrontBufferOff();capture.Update()
+        assert capture.GetOutput().GetNumberOfPoints()>0
+    finally:
+        dialog.close()
+        QApplication.processEvents()
+    assert not window._preview_dialogs
     previous=window.active_layer
     key=next((key for key in window.scene.actors if key.startswith('mesh_')),None)
     if key:

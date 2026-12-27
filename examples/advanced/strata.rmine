@@ -1,0 +1,245 @@
+{
+  "format": "rainymine",
+  "version": 3,
+  "units": "metres",
+  "name": "Сургалт · Налуу давхарга",
+  "crs": "Зохиомол метрийн систем",
+  "grade_unit": "g/t",
+  "collars": [
+    {
+      "hole_id": "D01",
+      "x": 500000,
+      "y": 5300000,
+      "z": 30.0,
+      "depth": 30,
+      "azimuth": 0,
+      "dip": -90
+    },
+    {
+      "hole_id": "D02",
+      "x": 500020,
+      "y": 5300000,
+      "z": 35.0,
+      "depth": 30,
+      "azimuth": 0,
+      "dip": -90
+    },
+    {
+      "hole_id": "D03",
+      "x": 500000,
+      "y": 5300020,
+      "z": 30.0,
+      "depth": 30,
+      "azimuth": 0,
+      "dip": -90
+    },
+    {
+      "hole_id": "D04",
+      "x": 500020,
+      "y": 5300020,
+      "z": 35.0,
+      "depth": 30,
+      "azimuth": 0,
+      "dip": -90
+    },
+    {
+      "hole_id": "D05",
+      "x": 500010,
+      "y": 5300010,
+      "z": 32.5,
+      "depth": 30,
+      "azimuth": 0,
+      "dip": -90
+    }
+  ],
+  "surveys": [],
+  "assays": [
+    {
+      "hole_id": "D01",
+      "from_m": 0,
+      "to_m": 10,
+      "grade": 0
+    },
+    {
+      "hole_id": "D01",
+      "from_m": 10,
+      "to_m": 20,
+      "grade": 10
+    },
+    {
+      "hole_id": "D01",
+      "from_m": 20,
+      "to_m": 30,
+      "grade": 1
+    },
+    {
+      "hole_id": "D02",
+      "from_m": 0,
+      "to_m": 10,
+      "grade": 0
+    },
+    {
+      "hole_id": "D02",
+      "from_m": 10,
+      "to_m": 20,
+      "grade": 10
+    },
+    {
+      "hole_id": "D02",
+      "from_m": 20,
+      "to_m": 30,
+      "grade": 1
+    },
+    {
+      "hole_id": "D03",
+      "from_m": 0,
+      "to_m": 10,
+      "grade": 0
+    },
+    {
+      "hole_id": "D03",
+      "from_m": 10,
+      "to_m": 20,
+      "grade": 10
+    },
+    {
+      "hole_id": "D03",
+      "from_m": 20,
+      "to_m": 30,
+      "grade": 1
+    },
+    {
+      "hole_id": "D04",
+      "from_m": 0,
+      "to_m": 10,
+      "grade": 0
+    },
+    {
+      "hole_id": "D04",
+      "from_m": 10,
+      "to_m": 20,
+      "grade": 10
+    },
+    {
+      "hole_id": "D04",
+      "from_m": 20,
+      "to_m": 30,
+      "grade": 1
+    },
+    {
+      "hole_id": "D05",
+      "from_m": 0,
+      "to_m": 10,
+      "grade": 0
+    },
+    {
+      "hole_id": "D05",
+      "from_m": 10,
+      "to_m": 20,
+      "grade": 10
+    },
+    {
+      "hole_id": "D05",
+      "from_m": 20,
+      "to_m": 30,
+      "grade": 1
+    }
+  ],
+  "surface": [],
+  "lithology": [
+    {
+      "hole_id": "D01",
+      "from_m": 0,
+      "to_m": 10,
+      "rock": "Хучаас"
+    },
+    {
+      "hole_id": "D01",
+      "from_m": 10,
+      "to_m": 20,
+      "rock": "Хүдэржилт"
+    },
+    {
+      "hole_id": "D01",
+      "from_m": 20,
+      "to_m": 30,
+      "rock": "Суурь"
+    },
+    {
+      "hole_id": "D02",
+      "from_m": 0,
+      "to_m": 10,
+      "rock": "Хучаас"
+    },
+    {
+      "hole_id": "D02",
+      "from_m": 10,
+      "to_m": 20,
+      "rock": "Хүдэржилт"
+    },
+    {
+      "hole_id": "D02",
+      "from_m": 20,
+      "to_m": 30,
+      "rock": "Суурь"
+    },
+    {
+      "hole_id": "D03",
+      "from_m": 0,
+      "to_m": 10,
+      "rock": "Хучаас"
+    },
+    {
+      "hole_id": "D03",
+      "from_m": 10,
+      "to_m": 20,
+      "rock": "Хүдэржилт"
+    },
+    {
+      "hole_id": "D03",
+      "from_m": 20,
+      "to_m": 30,
+      "rock": "Суурь"
+    },
+    {
+      "hole_id": "D04",
+      "from_m": 0,
+      "to_m": 10,
+      "rock": "Хучаас"
+    },
+    {
+      "hole_id": "D04",
+      "from_m": 10,
+      "to_m": 20,
+      "rock": "Хүдэржилт"
+    },
+    {
+      "hole_id": "D04",
+      "from_m": 20,
+      "to_m": 30,
+      "rock": "Суурь"
+    },
+    {
+      "hole_id": "D05",
+      "from_m": 0,
+      "to_m": 10,
+      "rock": "Хучаас"
+    },
+    {
+      "hole_id": "D05",
+      "from_m": 10,
+      "to_m": 20,
+      "rock": "Хүдэржилт"
+    },
+    {
+      "hole_id": "D05",
+      "from_m": 20,
+      "to_m": 30,
+      "rock": "Суурь"
+    }
+  ],
+  "crs_code": "",
+  "workspace": {},
+  "structure": [],
+  "geotech": []
+}

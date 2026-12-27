@@ -264,7 +264,9 @@ def atomic_write(path,text):
         if os.path.exists(temp):os.unlink(temp)
 
 def project_text(project):
-    text=json.dumps(project.to_dict(),ensure_ascii=False,indent=2,allow_nan=False)
+    # Keep v3 JSON and the same UTF-8 byte limit. Large per-block schedules can
+    # otherwise spend nearly half the file budget on indentation alone.
+    text=json.dumps(project.to_dict(),ensure_ascii=False,separators=(',',':'),allow_nan=False)
     if len(text.encode('utf-8'))>MAX_FILE:
         raise ValueError('Төслийн хэмжээ 32 MB-аас их байна. Өгөгдлөө жижиг төслүүдэд хуваана уу.')
     return text

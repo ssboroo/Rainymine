@@ -59,12 +59,12 @@ class ProTools(FoundationTools):
         model=self.project.workspace.get('block_model')
         if not model:raise ValueError('Эхлээд блок модель үүсгэнэ үү.')
         settings=self.params('Pit RF — MILP 5000 / pseudoflow 50000; инженерийн хяналт шаардлагатай',{
-            'Density t/m3':2.7,'Price / grade-unit / tonne':100,'Recovery 0–1':.9,
+            'Fallback density t/m3':2.7,'Price / grade-unit / tonne':100,'Recovery 0–1':.9,
             'Mining cost / tonne':3,'Processing cost / tonne':12,'Slope degrees':45,
             'RF start':.30,'RF end':1.20,'RF step':.05,'Backend':['milp','pseudoflow']})
         if not settings:return
         model=deepcopy(model)
-        keys=('Density t/m3','Price / grade-unit / tonne','Recovery 0–1',
+        keys=('Fallback density t/m3','Price / grade-unit / tonne','Recovery 0–1',
               'Mining cost / tonne','Processing cost / tonne','Slope degrees','RF start','RF end','RF step')
         def work(cancel,progress):
             report=nested_pits(model,*[float(settings[k]) for k in keys],cancel=cancel,progress=progress,backend=settings['Backend'])
@@ -83,7 +83,7 @@ class ProTools(FoundationTools):
             self.commit(p)
             self.show_rows('Pit-by-pit RF / инженерийн хяналт хийгдээгүй',[
                 {k:v for k,v in row.items() if k in ('revenue_factor','net_value','base_price_net_value',
-                'selected_blocks','mined_tonnes','processed_tonnes','nested_with_previous')}
+                'selected_blocks','mined_tonnes','processed_tonnes','mean_feed_grade','strip_ratio','fallback_blocks','nested_with_previous')}
                 for row in report['scenarios']])
             self.chart('Pit-by-pit — base price',report['scenarios'],'revenue_factor','base_price_net_value')
         self.launch_task('Pit RF…',work,apply,with_progress=True)
@@ -163,6 +163,8 @@ class ProTools(FoundationTools):
 
 
     def add_mesh(self,mesh,report=None):
+        if mesh.pop("strata_id", None):
+            mesh["role"] = "derived_copy"
         p=deepcopy(self.project);p.workspace.setdefault('meshes',[]).append(mesh)
         if report is not None:p.workspace.setdefault('engineering_runs',[]).append({'tool':mesh['name'],'report':report})
         self.commit(p)
@@ -199,6 +201,8 @@ class ProTools(FoundationTools):
         settings=self.params('Төвийг тойрсон affine — эхийг хадгалж copy үүсгэнэ',{'Move X':0,'Move Y':0,'Move Z':0,'Azimuth':90,'Dip':0,'Roll':0,'Scale X':1,'Scale Y':1,'Scale Z':1})
         if settings:
             kind,i,obj=entries[index];result=transform_geometry(obj,[float(settings['Move '+a]) for a in 'XYZ'],[float(settings[k]) for k in ('Azimuth','Dip','Roll')],[float(settings['Scale '+a]) for a in 'XYZ'])
+            if result.pop("strata_id", None):
+                result["role"] = "derived_copy"
             result['name']+=' · transformed';p=deepcopy(self.project);p.workspace[kind].append(result);self.commit(p)
 
     def start_gizmo(self):
@@ -325,19 +329,45 @@ class ProTools(FoundationTools):
             self.launch_task('Contact / fault RBF…',lambda cancel:contact_surface(rows,[float(settings[p+' '+a]) for p in ('Min','Max') for a in 'XYZ'],int(settings['Resolution']),settings['Kernel'],float(settings['Smoothing']),int(settings['Neighbors']),[float(settings['Range '+a]) for a in 'XYZ'],[float(settings[k]) for k in ('Azimuth','Dip','Roll')],faults,cancel),lambda result:self.add_mesh(*result))
 
     def lithology_rbf(self):
-        from .implicit_domains import lithology_constraints,contact_surface
-        codes=sorted({r.rock for r in self.project.lithology})
-        if len(codes)<2:raise ValueError('Хоёроос цөөнгүй lithology code шаардлагатай.')
-        model=self.project.workspace.get('block_model')
-        if not model:raise ValueError('Bounds авах блок загвар шаардлагатай.')
-        settings=self.params('Lithology binary RBF — unlogged хэсэгт control зохиохгүй',{'Target rock':codes,'Support metres':10,'Resolution':25,'Kernel':['linear','thin_plate_spline','cubic'],'Range X':100,'Range Y':100,'Range Z':50,'Azimuth':90,'Dip':0,'Roll':0})
-        if not settings:return
-        project=deepcopy(self.project);bounds=list(model['bounds'])
+        from .implicit_domains import logged_surface
+        from .strata_ui import label
+        codes = sorted({r.rock for r in self.project.lithology})
+        if len(codes) < 2:
+            raise ValueError(label("Хоёроос цөөнгүй литологи оруулна уу.", "Load at least two rock codes."))
+        model = self.project.workspace.get("block_model")
+        if not model:
+            raise ValueError(label("Блок загварын хил шаардлагатай.", "Create a block model for the bounds."))
+        fields = [
+            ("Хүдэр / судал", "Target rock or vein", codes),
+            ("Сорьцын урт (м)", "Support length (m)", 5),
+            ("Заагийн цэг оруулах", "Pin logged contacts", [label("Тийм","Yes"),label("Үгүй","No")]),
+            ("Тулгуурын радиус (м, 0 = хязгааргүй)", "Support radius (m, 0 = unlimited)", 50),
+            ("Торын нягтрал", "Grid resolution", 31),
+            ("Цөм", "Kernel", ["linear","thin_plate_spline","cubic"]),
+            ("X хүрээ (м)", "X range (m)", 100), ("Y хүрээ (м)", "Y range (m)", 100),
+            ("Z хүрээ (м)", "Z range (m)", 50), ("Азимут °", "Azimuth °", 90),
+            ("Унал °", "Dip °", 0), ("Эргэлт °", "Roll °", 0),
+            ("Атирааны далайц (м, 0 = унтраах)", "Fold amplitude (m, 0 = off)", 0),
+            ("Долгионы урт (м)", "Wavelength (m)", 100),
+            ("Профилийн азимут °", "Profile azimuth °", 90),
+            ("Торын эх дэх фаз °", "Phase at grid origin °", 0)]
+        defaults = {label(mn, en): value for mn, en, value in fields}
+        settings = self.params(label("Литологи, судал ба атираа", "Lithology, veins and folds"), defaults)
+        if not settings:
+            return
+        values = [settings[k] for k in defaults]
+        fold = dict(zip(("amplitude","wavelength","azimuth","phase"), map(float, values[12:])))
+        project = deepcopy(self.project)
+        bounds = list(model["bounds"])
+
         def work(cancel):
-            controls=lithology_constraints(project,settings['Target rock'],float(settings['Support metres']))
-            mesh,report=contact_surface(controls,bounds,int(settings['Resolution']),settings['Kernel'],ranges=[float(settings['Range '+a]) for a in 'XYZ'],angles=[float(settings[k]) for k in ('Azimuth','Dip','Roll')],faults=project.workspace.get('faults',[]),cancel=cancel)
-            mesh['name']='Lithology '+settings['Target rock'];report['field']='binary midpoint lithology classification, not measured signed distance';report['target_rock']=settings['Target rock'];return mesh,report
-        self.launch_task('Lithology / fault RBF…',work,lambda result:self.add_mesh(*result))
+            return logged_surface(project, values[0], bounds, float(values[1]),
+                                  contacts=values[2] == fields[2][2][0], support_m=float(values[3]),
+                                  resolution=int(values[4]), kernel=values[5],
+                                  ranges=list(map(float, values[6:9])), angles=list(map(float, values[9:12])),
+                                  fold=fold if fold["amplitude"] else None, cancel=cancel)
+
+        self.launch_task("Lithology / fault RBF…", work, lambda result: self.add_mesh(*result))
 
     def indicator_dialog(self):
         from .advanced_estimation import indicator_kriging
@@ -354,6 +384,8 @@ class ProTools(FoundationTools):
         from .estimation import sample_support
         model=deepcopy(self.project.workspace.get('block_model'))
         if not model:raise ValueError('Блок загвар алга.')
+        if model.get("strata_id"):
+            raise ValueError("Use the linked strata rebuild to preserve rock and fault barriers.")
         params=self.estimator_params()
         if not params:return
         settings=self.params('Centre-support multi-pass — өмнөх grade дахин тооцно',{'Radius multipliers':'1,1.5,3'})
@@ -386,6 +418,7 @@ class ProTools(FoundationTools):
             def work(cancel):return spiral_ramp([float(settings['Center '+a]) for a in 'XY'],*[float(settings[k]) for k in ('Bottom Z','Top Z','Bottom radius','Width','Gradient %','Radial growth / turn','Step metres')])
             def apply(result):
                 mesh,line,report=result;p=deepcopy(self.project);p.workspace.setdefault('meshes',[]).append(mesh);p.workspace.setdefault('strings',[]).append(line);p.workspace.setdefault('engineering_runs',[]).append({'tool':'spiral_ramp','report':report});self.commit(p)
+                self.show_rows("Ramp · m / %", [report])
             self.launch_task('Ramp geometry…',work,apply)
 
     def network_dialog(self):
@@ -424,15 +457,17 @@ class ProTools(FoundationTools):
         model=deepcopy(self.project.workspace.get('block_model'))
         if not model:raise ValueError('Блок загвар алга.')
         unit=self.project.grade_unit
-        settings=self.params('Олборлолт + same-period feed blend — stockpile байхгүй',{'Density':2.7,'Cutoff':.5,'Metal price / tonne':1000,'Recovery':.9,'Mining cost / tonne':3,'Processing cost / tonne':12,'Haul cost / tonne':1,'Mining tonnes / period':100000,'Processing tonnes / period':50000,'Periods':4,'Minimum feed grade':.5,'Maximum feed grade':2,'Discount':.05,'Seconds':20})
+        settings=self.params('Олборлолт + same-period feed blend — stockpile байхгүй',{'Орлуулах нягт т/м³':2.7,'Cutoff':.5,'Metal price / tonne':1000,'Recovery':.9,'Mining cost / tonne':3,'Processing cost / tonne':12,'Haul cost / tonne':1,'Mining tonnes / period':100000,'Processing tonnes / period':50000,'Periods':4,'Minimum feed grade':.5,'Maximum feed grade':2,'Discount':.05,'Seconds':20})
         if settings:
             def work(cancel):
-                tasks=economic_tasks(model,float(settings['Density']),float(settings['Cutoff']),unit,*[float(settings[k]) for k in ('Metal price / tonne','Mining cost / tonne','Processing cost / tonne','Recovery','Haul cost / tonne')])
-                for task in tasks:
-                    task['grade']=model['blocks'][int(task['id'])].get('grade') or 0.
-                return blend_schedule(tasks,float(settings['Mining tonnes / period']),float(settings['Processing tonnes / period']),int(settings['Periods']),float(settings['Minimum feed grade']),float(settings['Maximum feed grade']),float(settings['Discount']),float(settings['Seconds']))
+                tasks=economic_tasks(model,float(settings['Орлуулах нягт т/м³']),float(settings['Cutoff']),unit,*[float(settings[k]) for k in ('Metal price / tonne','Mining cost / tonne','Processing cost / tonne','Recovery','Haul cost / tonne')])
+                from .block_schedule import reconcile
+                result = blend_schedule(tasks,float(settings['Mining tonnes / period']),float(settings['Processing tonnes / period']),int(settings['Periods']),float(settings['Minimum feed grade']),float(settings['Maximum feed grade']),float(settings['Discount']),float(settings['Seconds']))
+                result["assumptions"] = settings
+                return reconcile(result, tasks, unit, model, int(settings["Periods"]),
+                                 float(settings["Mining tonnes / period"]), float(settings["Processing tonnes / period"]))
             def apply(report):
-                p=deepcopy(self.project);p.workspace['joint_blend_schedule']=report;self.commit(p);self.show_rows('Period feed and capacity',report['periods'])
+                self.save_plan('joint_blend_schedule', report)
             self.launch_task('Joint scheduling MILP…',work,apply)
 
     def lidar_preview(self):

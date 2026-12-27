@@ -39,6 +39,7 @@ def blend_schedule(tasks,mining_capacity,processing_capacity,periods,minimum_gra
     Optional tasks; ore is processed in its mining period; no stockpile/reclaim.
     Price/cost are captured in per-task value, with one currency throughout.
     """
+    from .schedule_audit import blend_grade
     finite(mining_capacity,processing_capacity,minimum_grade,maximum_grade,discount,seconds)
     if min(mining_capacity,processing_capacity,seconds)<=0 or not 0<=minimum_grade<=maximum_grade or not 0<=discount<1 or type(periods) is not int or periods<1:
         raise ValueError('Schedule/blend параметр буруу.')
@@ -48,8 +49,8 @@ def blend_schedule(tasks,mining_capacity,processing_capacity,periods,minimum_gra
     if len(set(ids))!=n:raise ValueError('Task ID давхардсан.')
     lookup={name:i for i,name in enumerate(ids)};precedence=[]
     for i,t in enumerate(tasks):
-        finite(t['tonnes'],t['process_tonnes'],t['value'],t['grade'])
-        if t['tonnes']<=0 or not 0<=t['process_tonnes']<=t['tonnes'] or t['grade']<0:raise ValueError('Task тоон утга буруу.')
+        finite(t['tonnes'],t['process_tonnes'],t['value'],blend_grade(t))
+        if t['tonnes']<=0 or not 0<=t['process_tonnes']<=t['tonnes'] or blend_grade(t)<0:raise ValueError('Task тоон утга буруу.')
         for p in t.get('predecessors',[]):
             if p not in lookup or p==t['id']:raise ValueError('Predecessor буруу.')
             precedence.append((i,lookup[p]))
@@ -70,9 +71,9 @@ def blend_schedule(tasks,mining_capacity,processing_capacity,periods,minimum_gra
         upper[r]=mining_capacity;r+=1
         for i,task in enumerate(tasks):a[r,i*periods+t]=task['process_tonnes']
         upper[r]=processing_capacity;r+=1
-        for i,task in enumerate(tasks):a[r,i*periods+t]=task['process_tonnes']*(task['grade']-minimum_grade)
+        for i,task in enumerate(tasks):a[r,i*periods+t]=task['process_tonnes']*(blend_grade(task)-minimum_grade)
         lower[r]=0;r+=1
-        for i,task in enumerate(tasks):a[r,i*periods+t]=task['process_tonnes']*(task['grade']-maximum_grade)
+        for i,task in enumerate(tasks):a[r,i*periods+t]=task['process_tonnes']*(blend_grade(task)-maximum_grade)
         upper[r]=0;r+=1
     for child,parent in precedence:
         for t in range(periods):
@@ -89,7 +90,7 @@ def blend_schedule(tasks,mining_capacity,processing_capacity,periods,minimum_gra
     for t in range(1,periods+1):
         chosen=[task for task in scheduled if task['period']==t];feed=sum(task['process_tonnes'] for task in chosen)
         periods_report.append({'period':t,'mined_tonnes':sum(task['tonnes'] for task in chosen),'feed_tonnes':feed,
-                               'feed_grade':sum(task['process_tonnes']*task['grade'] for task in chosen)/feed if feed else None})
+                               'feed_grade':sum(task['process_tonnes']*blend_grade(task) for task in chosen)/feed if feed else None})
     from .schedule_audit import audit_blend_schedule
     audit=audit_blend_schedule(tasks,scheduled,mining_capacity,processing_capacity,periods,minimum_grade,maximum_grade,discount)
     if not audit['passed']:raise ValueError('Independent row feasibility audit failed: '+str(audit['violations']))

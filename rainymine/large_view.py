@@ -29,6 +29,19 @@ def parquet_preview(path,maximum=250000,bounds=None,cutoff=None,cancel=None,memo
             'null_rendering':'NaN grade shown grey; never assigned zero grade'}
 
 
+def model_preview(model, unit):
+    """Independent, local-origin GPU glyph view of a desktop block snapshot."""
+    blocks = model["blocks"]
+    if not 1 <= len(blocks) <= 50000:
+        raise ValueError("Expected 1–50000 desktop blocks")
+    return dict(kind="blocks", source_index=np.arange(len(blocks), dtype=np.int64),
+                xyz=np.array([[b[k] for k in "xyz"] for b in blocks], dtype=float),
+                sizes=np.array([[b[k] for k in ("dx", "dy", "dz")] for b in blocks], dtype=float),
+                grade=np.array([b.get("grade") for b in blocks], dtype=float),
+                grid_angles=model.get("grid_angles", [90, 0, 0]), grade_unit=unit,
+                source_points=len(blocks), matched_before_sampling=len(blocks), stride=1)
+
+
 def preview_polydata(payload):
     import vtk
     from vtk.util.numpy_support import numpy_to_vtk,numpy_to_vtkIdTypeArray
@@ -72,7 +85,7 @@ def pick_blocks_ray(ray_origin,ray_direction,payload):
             distances=np.where(valid,entry,np.inf);index=int(np.argmin(distances))
             if distances[index]<best_distance:best_distance=float(distances[index]);best_index=start+index
     if best_index is None:return None
-    return {'source_index':int(payload['source_index'][best_index]),'distance':best_distance,
+    return {'source_index':int(payload['source_index'][best_index]),'position':best_index,'distance':best_distance,
             'world_point':(origin+best_distance*direction).tolist()}
 
 
@@ -93,8 +106,14 @@ class LargePreviewFactory:
         from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
         from .spatial import search_basis
         from PySide6.QtCore import Qt
-        dialog=QDialog(parent);dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose,True);dialog.setWindowTitle(title);dialog.resize(1100,800);layout=QVBoxLayout(dialog)
-        summary=QLabel(f"Эх: {payload['source_points']:,} · Шүүлтэд: {payload['matched_before_sampling']:,} · Preview: {len(payload['xyz']):,} · stride {payload['stride']}")
+        from .strata_ui import label
+        dialog=QDialog(parent);dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose,True);dialog.setWindowTitle(title);area=parent.screen().availableGeometry()
+        dialog.resize(min(1100, int(area.width()*.92)), min(800, int(area.height()*.88)))
+        layout=QVBoxLayout(dialog)
+        summary = QLabel(label("Эх", "Source") + f" {payload['source_points']:,}    ·    " +
+                         label("Шүүсэн", "Matched") + f" {payload['matched_before_sampling']:,}    ·    " +
+                         label("Харагдаж буй", "Visible") + f" {len(payload['xyz']):,}    ·    " +
+                         label("Алхам", "Stride") + f" {payload['stride']}")
         summary.setWordWrap(True);layout.addWidget(summary);widget=QVTKRenderWindowInteractor(dialog);layout.addWidget(widget,1)
         poly,origin=preview_polydata(payload);renderer=vtk.vtkRenderer();renderer.SetBackground(.94,.97,.99);widget.GetRenderWindow().AddRenderer(renderer)
         if payload.get('kind')=='blocks':
@@ -132,15 +151,39 @@ class LargePreviewFactory:
         for prop in (legend.GetLabelTextProperty(),legend.GetTitleTextProperty(),legend.GetAnnotationTextProperty()):
             prop.SetColor(.1,.2,.3);prop.SetFontSize(11);readable_text(prop)
         renderer.AddActor2D(legend)
-        lod=interaction_lod(poly);lod_toggle=QCheckBox('Хөдөлгөөний LOD ≤25,000 · зогсоход бүтэн preview');lod_toggle.setChecked(poly.GetNumberOfPoints()>50000);layout.addWidget(lod_toggle)
+        lod=interaction_lod(poly);lod_toggle=QCheckBox(label("Хөдөлгөөнд ≤25,000 цэг · зогсоход бүтэн харагдац", "Limit motion to 25,000 points, restore preview at rest"));lod_toggle.setChecked(poly.GetNumberOfPoints()>50000);layout.addWidget(lod_toggle)
         def moving(obj,event):
             if lod_toggle.isChecked():mapper.SetInputData(lod.GetOutput())
         def stopped(obj,event):mapper.SetInputData(poly);widget.GetRenderWindow().Render()
         widget.AddObserver('StartInteractionEvent',moving);widget.AddObserver('EndInteractionEvent',stopped)
         lod_toggle.toggled.connect(lambda enabled:stopped(None,None) if not enabled else None)
         dialog.lod_pipeline=lod
-        note='Саарал = харьяалалгүй материал.' if payload.get('categories') else 'Саарал = агуулгагүй (NULL).'
-        picked=QLabel('Эх файлын индексийг хадгалсан GPU preview. '+note+' FPS нь төхөөрөмжөөс хамаарна.');picked.setWordWrap(True);layout.addWidget(picked)
+        note = (label("Саарал = ангилаагүй.", "Grey = unclassified.") if payload.get("categories")
+                else label("Саарал = агуулгагүй.", "Grey = no grade."))
+        picked = QLabel(label("Тухайн үеийн хуулбар. Эх индексийг харахын тулд сонгоно уу. ",
+                              "Snapshot. Pick to inspect the source index. ") + note)
+        picked.setWordWrap(True)
+        layout.addWidget(picked)
+        endpoint = []
+        measure = QCheckBox(label("Хоёр блокийн төв хооронд хэмжих", "Measure between two block centres"))
+        if payload.get("kind") == "blocks":
+            layout.addWidget(measure)
+            line = vtk.vtkLineSource()
+            line_mapper = vtk.vtkPolyDataMapper()
+            line_mapper.SetInputConnection(line.GetOutputPort())
+            ruler = vtk.vtkActor()
+            ruler.SetMapper(line_mapper)
+            ruler.GetProperty().SetColor(.9, .15, .1)
+            ruler.GetProperty().SetLineWidth(3)
+            ruler.VisibilityOff()
+            renderer.AddActor(ruler)
+
+            def clear_line(*args):
+                endpoint.clear()
+                ruler.VisibilityOff()
+                widget.GetRenderWindow().Render()
+            measure.toggled.connect(clear_line)
+
         def select(obj,event):
             x,y=widget.GetEventPosition()
             if payload.get('kind')=='blocks':
@@ -148,7 +191,25 @@ class LargePreviewFactory:
                 for depth in (0,1):
                     renderer.SetDisplayPoint(x,y,depth);renderer.DisplayToWorld();value=renderer.GetWorldPoint();ray.append(np.array(value[:3])/value[3]+origin)
                 result=pick_blocks_ray(ray[0],ray[1]-ray[0],payload)
-                if result:picked.setText('Сонгосон эх индекс: '+str(result['source_index']))
+                if result:
+                    point = np.asarray(payload["xyz"][result["position"]], dtype=float)
+                    value = payload["grade"][result["position"]]
+                    description = payload.get("categories", {}).get(value, f"{value:.6g}" if np.isfinite(value) else "NULL")
+                    text = f"#{result['source_index']}   XYZ {point[0]:,.3f}   {point[1]:,.3f}   {point[2]:,.3f}     {description}"
+                    if measure.isChecked():
+                        if endpoint:
+                            start = endpoint.pop()
+                            delta = point - start
+                            line.SetPoint1(*(start-origin))
+                            line.SetPoint2(*(point-origin))
+                            ruler.VisibilityOn()
+                            text += f"     3D {np.linalg.norm(delta):,.3f} m   ΔZ {delta[2]:+,.3f} m"
+                        else:
+                            endpoint.append(point.copy())
+                            ruler.VisibilityOff()
+                            text += label("    Дараагийн блокийг сонгоно уу", "    Pick next block")
+                        widget.GetRenderWindow().Render()
+                    picked.setText(text)
                 return
             selector=vtk.vtkHardwareSelector();selector.SetRenderer(renderer);selector.SetArea(x,y,x,y);selector.SetFieldAssociation(vtk.vtkDataObject.FIELD_ASSOCIATION_POINTS);selection=selector.Select()
             if selection and selection.GetNumberOfNodes():

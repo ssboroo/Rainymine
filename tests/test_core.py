@@ -66,6 +66,28 @@ class DataTests(unittest.TestCase):
             with patch('rainymine.core.MAX_FILE',100):
                 with self.assertRaises(ValueError):save_project(f,self.project())
             self.assertEqual(f.read_bytes(),before)
+
+    def test_save_and_recovery_budget_uses_utf8_data_without_indentation(self):
+        from unittest.mock import patch
+        from rainymine.recovery import RecoveryStore
+        import json
+        p = self.project()
+        p.workspace['schedule'] = {'rows': [dict(id=str(i), name='Хүдэр', grade=None)
+                                             for i in range(500)]}
+        compact = json.dumps(p.to_dict(), ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+        budget = len(compact.encode('utf-8')) + 300
+        self.assertLess(budget, len(json.dumps(p.to_dict(), ensure_ascii=False).encode('utf-8')))
+        with tempfile.TemporaryDirectory() as folder, patch('rainymine.core.MAX_FILE', budget), \
+                patch('rainymine.recovery.MAX_FILE', budget):
+            target = Path(folder) / 'Жишээ.rmine'
+            save_project(target, p)
+            self.assertEqual(load_project(target), p)
+            store = RecoveryStore(folder)
+            self.assertEqual(store.read(store.write(p, target))[0], p)
+            with patch('rainymine.core.MAX_FILE', len(compact.encode('utf-8')) - 1):
+                with self.assertRaises(ValueError):
+                    save_project(target, p)
+            self.assertEqual(load_project(target), p)
     def test_unknown_format(self):
         with self.assertRaises(ValueError):Project.from_dict({'format':'other'})
     def test_surface_duplicate(self):

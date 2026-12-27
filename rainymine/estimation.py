@@ -162,7 +162,9 @@ class Estimator:
                 if self.method=='nearest':predictions.append(float(values[np.argmin(column)]));continue
                 weights=(column.min()/column)**self.power
                 predictions.append(float(np.dot(weights,values)/weights.sum()))
-            grade=float(np.mean(predictions));variance=None
+            # Positive IDW weights imply a convex mean. Rounding above the
+            # maximum (e.g. 100% assays) must not invalidate a valid block.
+            grade=float(np.clip(np.mean(predictions), values.min(), values.max()));variance=None
         elif self.method=='simple_kriging':
             sill=sum(self.variogram[:2]);n=len(candidate)
             covariance=sill-semivariance(xyz[:,None,:]-xyz[None,:,:])
@@ -299,7 +301,12 @@ def experimental_variogram(samples,lag_width=20,lags=15,direction=None,faults=No
     if xyz.shape!=(n,3) or not np.isfinite(xyz).all() or not np.isfinite(v).all():raise ValueError('Variogram sample утга буруу.')
     if n*(n-1)//2<=250000:a,b=np.triu_indices(n,1)
     else:
-        rng=np.random.default_rng(2026);pairs=np.sort(rng.integers(0,n,(300000,2)),axis=1);pairs=np.unique(pairs[pairs[:,0]!=pairs[:,1]],axis=0)[:250000];a,b=pairs.T
+        # Uniform distinct upper-triangle ranks. Truncating sorted unique
+        # pairs previously biased large samples towards the earliest holes.
+        ranks = np.random.default_rng(2026).choice(n*(n-1)//2, 250000, replace=False)
+        starts = np.cumsum(np.arange(n-1, 0, -1, dtype=np.int64))
+        a = np.searchsorted(starts, ranks, side="right")
+        b = n - (starts[a] - ranks)
     faults=deepcopy(faults or []);validate_faults(faults)
     if faults:
         zones=np.array([fault_zone(p,faults) for p in xyz]);same=zones[a]==zones[b];a=a[same];b=b[same]

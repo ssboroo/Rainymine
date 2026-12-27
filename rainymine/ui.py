@@ -74,7 +74,8 @@ class Window(QMainWindow):
         self.action(exports,'3D зураг PNG…',self.export_png)
         self.action(exports,'Цооногийн геометр VTP…',self.export_vtp)
         self.action(exports,'Төслийн тайлан HTML…',self.report)
-        self.action(self.menuBar().addMenu('Тусламж'),'Ашиглах заавар',self.help)
+        self.help_menu = self.menuBar().addMenu('Тусламж')
+        self.action(self.help_menu,'Ашиглах заавар',self.help)
         toolbar=QToolBar('Үндсэн үйлдэл');toolbar.setMovable(False);self.addToolBar(toolbar)
         for label,fn in [('＋ Шинэ',self.new),('Нээх',self.open),('Хадгалах',self.save),('Цооног CSV',lambda:self.import_data('collars')),('Замнал CSV',lambda:self.import_data('surveys')),('Сорьц CSV',lambda:self.import_data('assays'))]:self.action(toolbar,label,fn)
         toolbar.addSeparator()
@@ -372,7 +373,8 @@ def main(app=None,splash=None):
                 window.project.workspace.setdefault('meshes',[]).extend(meshes)
                 window.refresh()
                 assert window.scene.sources['mesh_0'].GetNumberOfCells()>0
-                assert window.ribbon.count()==6
+                assert window.ribbon.count()==10
+                assert 'Өрөмдлөгөөс давхарга үүсгэх' in window.tool_catalog
                 assert len(window.tool_catalog)>=50
                 if args.language=='en':
                     assert window.ribbon.tabText(0)=='Project'

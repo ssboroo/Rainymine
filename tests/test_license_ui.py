@@ -43,3 +43,18 @@ class LicenseDialogTests(unittest.TestCase):
     def test_packaged_licensing_verification_path(self):
         from rainymine.packaged_checks import verify_licensing
         verify_licensing()
+
+    def test_bundled_issuer_ids_visible_without_starting_trial(self):
+        from PySide6.QtWidgets import QLabel
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory), False)
+            manager = LicenseManager(store, device='test-device')
+            self.assertTrue(manager.keys)
+            dialog = LicenseDialog(manager)
+            self.addCleanup(dialog.close)
+            label = dialog.findChild(QLabel, 'licenseIssuerIds')
+            self.assertIsNotNone(label)
+            for name, value in manager.keys.items():
+                self.assertIn(name, label.text())
+                self.assertNotIn(value, label.text())
+            self.assertEqual(manager.status().kind, 'not_started')

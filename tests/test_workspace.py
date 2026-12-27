@@ -59,8 +59,13 @@ class WorkspaceLayoutTests(unittest.TestCase):
         with patch('rainymine.ui.QVTKRenderWindowInteractor', View), patch('rainymine.workbench.QVTKRenderWindowInteractor', View):
             window = WorkspaceWorkbench()
         def close():
+            from PySide6.QtCore import QCoreApplication, QEvent
             window.dirty = False
-            window.close()
+            # close() hides top-level widgets. Release the full desktop on the
+            # GUI thread before the next test starts a nested event loop.
+            if window.close():
+                window.deleteLater()
+                QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
         self.addCleanup(close)
         return window
 

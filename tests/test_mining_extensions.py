@@ -46,7 +46,9 @@ class GeologicalExtensions(unittest.TestCase):
         p.workspace['block_model']=m
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/'fault.rmine';save_project(path,p);self.assertEqual(load_project(path).workspace,p.workspace)
-        with self.assertRaises(ValueError):tasks_from_blocks(m,2.5,.5)
+        tasks = tasks_from_blocks(m, 2.5, .5)
+        self.assertEqual([t['predecessors'] for t in tasks], [['1'], [], ['3'], [], ['5'], [], ['7'], []])
+        self.assertEqual(sum(t['tonnes'] for t in tasks), 160000)
 
 class PlanningExtensions(unittest.TestCase):
     def test_route_grade_and_fleet_hand_calculation(self):

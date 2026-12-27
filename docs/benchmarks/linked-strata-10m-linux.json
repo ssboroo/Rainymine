@@ -1,0 +1,56 @@
+{
+  "shape": [
+    250,
+    200,
+    200
+  ],
+  "peak_rss_kib": 115788,
+  "integrity_check": "ok",
+  "synthetic": true,
+  "platform": "Linux",
+  "python": "3.12.16",
+  "blocks": 10000000,
+  "grid_and_idw_seconds": 95.3876,
+  "reopened_preview_count": 25000,
+  "total_seconds": 121.8296,
+  "disk_bytes": 815316992,
+  "totals": {
+    "blocks": 10000000,
+    "unestimated_blocks": 0,
+    "volume_m3": 11999.999999999998,
+    "tonnes": 38000.159999999996,
+    "estimated_tonnes": 38000.159999999996,
+    "contained_metal_tonnes": 0.13999583999999998,
+    "grade_unit": "g/t",
+    "cutoff": null,
+    "metal_scope": "estimated blocks only",
+    "classification": "UNCLASSIFIED"
+  },
+  "results": [
+    {
+      "domain": "\u0421\u0443\u0443\u0440\u044c",
+      "blocks": 4166800,
+      "grade": 1.0,
+      "volume_m3": 5000.16,
+      "solid_m3": 5000.0,
+      "difference_m3": 0.15999999999985448
+    },
+    {
+      "domain": "\u0425\u0443\u0447\u0430\u0430\u0441",
+      "blocks": 2500000,
+      "grade": 0.0,
+      "volume_m3": 2999.9999999999995,
+      "solid_m3": 3000.0,
+      "difference_m3": -4.547473508864641e-13
+    },
+    {
+      "domain": "\u0425\u04af\u0434\u044d\u0440\u0436\u0438\u043b\u0442",
+      "blocks": 3333200,
+      "grade": 10.0,
+      "volume_m3": 3999.8399999999997,
+      "solid_m3": 3999.9999999999995,
+      "difference_m3": -0.15999999999985448
+    }
+  ],
+  "scope": "Single run, five synthetic holes, regular grid, no GPU measurement"
+}

@@ -56,9 +56,10 @@ def run_question(window,question,dock):
         if dock.worker and dock.worker.cancelled.is_set():return
         worker_holder['planned']=True
         if window.guard(lambda:planned(plan)) is False:journal.append(command_id,'planning_failed',error='Plan could not start')
-    dock.start_worker(work,audited_plan)
-    worker=dock.worker
-    worker.failure.connect(lambda message:journal.append(command_id,'planning_failed',error=message))
-    def finished_plan():
+    def finished_plan(worker):
         if worker.cancelled.is_set() and not worker_holder.get('planned'):journal.append(command_id,'cancelled',phase='planning')
-    worker.finished.connect(finished_plan)
+    # Planning can fail on the worker's first instruction. Bind the audit
+    # callbacks before QThread.start so the outcome cannot be lost.
+    dock.start_worker(work,audited_plan,
+                      on_failure=lambda message: journal.append(command_id,'planning_failed',error=message),
+                      on_finished=finished_plan)

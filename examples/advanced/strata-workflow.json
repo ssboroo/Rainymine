@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "name": "Давхаргын жишээ",
+  "steps": [
+    {
+      "tool": "validate",
+      "params": {}
+    },
+    {
+      "tool": "logged_strata",
+      "params": {
+        "order": [
+          "Хучаас",
+          "Хүдэржилт",
+          "Суурь"
+        ],
+        "bounds": [
+          500000,
+          5300000,
+          0,
+          500020,
+          5300020,
+          30
+        ],
+        "size": [
+          10,
+          10,
+          10
+        ],
+        "levels": 1,
+        "max_edge": 0,
+        "densities": {
+          "Хучаас": 2.0,
+          "Хүдэржилт": 3.0,
+          "Суурь": 4.0
+        },
+        "estimate": {
+          "method": "idw",
+          "composite_length": 10,
+          "minimum_holes": 2,
+          "minimum": 3,
+          "neighbors": 12,
+          "radii": [
+            30,
+            30,
+            20
+          ],
+          "power": 2
+        }
+      }
+    },
+    {
+      "tool": "capacity_schedule",
+      "params": {
+        "density": 2.7,
+        "cutoff": 5,
+        "mining": 20000,
+        "processing": 12000,
+        "periods": 8
+      }
+    }
+  ]
+}
