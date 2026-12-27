@@ -13,7 +13,8 @@
 | Surpac | ASCII STR импорт/экспорт; STR-тэй хосолсон ASCII TRISOLATION DTM импорт | Binary, баталгаажаагүй checksum-тай DTM дэмжихгүй. |
 | GIS | SHP point/polyline/polygon Z ба DBF/PRJ импорт; GeoTIFF DEM | PRJ UTF-8/Windows-1252; DBF UTF-8. SHP экспортгүй; polygon hole-ийг solid гэж тайлбарлахгүй. DEM нь метрийн projected CRS, band 1, хязгаартай sampled гадарга. |
 | LiDAR | LAS/LAZ chunk уншилт, ROI/class filter, raw dimension хадгалсан atomic экспорт | 250k default sampled preview; waveform packet export дэмжихгүй. Бүх эх цэгийг GPU-д ачаалахгүй. |
-| DWG / Datamine | Гадна суулгасан ODA-аар DWG→DXF | ODA багцад ороогүй, бодит DWG fixture баталгаажаагүй. Native Datamine SDK/уншигч **байхгүй**. |
+| DXF | Header уртын нэгжээс XYZ-г метр рүү хөрвүүлэх, 2D POLYLINE WCS/elevation, нэгжгүй файлд explicit сонголт | CRS/origin-г өөрөө шалгах; нуман/spline, INSERT, dimension бүрэн дэмжихгүй. |
+| DWG / Datamine | Гадна суулгасан ODA-аар DWG→DXF, ижил DXF нэгжийн хамгаалалт | ODA багцад ороогүй, бодит DWG fixture баталгаажаагүй. Native Datamine SDK/уншигч **байхгүй**. |
 | Implicit | Signed contact RBF; литологийн интервалын төвийн binary constraints; anisotropy, kernel, planar fault zone | Fault zone тус бүр салангид; boundary grid gap боломжтой. Fault throw, стратиграфийн бүрэн solver, watertight ore solid биш. |
 | Үнэлгээ | Indicator kriging, unresolved block multipass, spherical/exponential/Gaussian fit | IK нь магадлал, металлын grade биш. Multipass centre support; бодит ордын хараат бус benchmark хүлээгдэнэ. |
 | Уурхай | Налуу/өргөнтэй spiral ramp surface+centreline, нийлүүлсэн tunnel network solid, ring fan | Бүрэн pit wall/ramp collision, pushback, геотехник, тэсрэх бодисын инженерчлэл ороогүй. |
@@ -22,6 +23,8 @@
 | Том модель | Arrow scan, cutoff/ROI, original source ID, VTK instanced sampled preview | Project-ийн 32MB/50000 блок/5000 collar хязгаарыг өсгөөгүй. External viewer нь sampled; full resident model editing биш. |
 
 Мэдэгдсэн CRS нь project-той таарах ёстой. CRS байхгүй үед хэрэглэгч батална; өөр CRS-ийн координатыг чимээгүй дахин шошголохгүй. Хэрэгслүүдийн шинэ хүнд ажлууд worker thread-д ажиллаж, UI thread-д үр дүнг оруулна. Cancel болон project солигдох үед үр дүнг хаяна; native CSG/MILP дуудагдсан дундаа заавал шууд тасрахгүй. Өмнөх бүх хэрэгслийг асинхрон болгоогүй.
+
+[CAD/DXF нэгж ба фотограмметрийн гадаад сангийн үнэлгээ](EXTERNAL_CAD_PHOTOGRAMMETRY.mn.md).
 
 ## Хэмжсэн гүйцэтгэл
 

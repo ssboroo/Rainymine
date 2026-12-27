@@ -306,11 +306,24 @@ class Workbench(Window):
         if i is not None:
             path=self.destination('OBJ экспорт','obj')
             if path:self.guard(lambda:write_obj(path,meshes[i]))
+    def dxf_unit_selection(self):
+        from ezdxf import units
+        choices=[('Файлын нэгж / File units (unitless бол зогсооно)',None),
+                 ('Нэгжгүй / Unitless: mm',units.MM),
+                 ('Нэгжгүй / Unitless: cm',units.CM),
+                 ('Нэгжгүй / Unitless: m',units.M),
+                 ('Нэгжгүй / Unitless: inch',units.IN),
+                 ('Нэгжгүй / Unitless: ft',units.FT),
+                 ('Нэгжгүй / Unitless: km',units.KM)]
+        selected=self.choose('DXF/DWG · CRS ба origin төсөлтэй таарсан үед эх нэгж',[label for label,_ in choices])
+        return (False,None) if selected is None else (True,choices[selected][1])
     def import_dxf(self):
         path,_=QFileDialog.getOpenFileName(self,'DXF импорт','','DXF (*.dxf)')
         if path:
+            accepted,unitless_unit=self.dxf_unit_selection()
+            if not accepted:return
             def run():
-                result,unsupported=read_dxf(path);p=deepcopy(self.project)
+                result,unsupported=read_dxf(path,unitless_unit=unitless_unit);p=deepcopy(self.project)
                 for k in ('strings','meshes'):p.workspace.setdefault(k,[]).extend(result[k])
                 self.commit(p)
                 if unsupported:QMessageBox.information(self,'Дэмжигдээгүй DXF entity',str(unsupported))
