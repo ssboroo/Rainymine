@@ -303,11 +303,13 @@ class ProTools(FoundationTools):
         if not odafc.is_installed():raise ValueError('DWG-д ODA File Converter тусдаа суусан байх шаардлагатай. ODA-ийн лицензийн дагуу суулгах эсвэл DXF экспорт хэрэглэнэ үү.')
         path,_=QFileDialog.getOpenFileName(self,'DWG → DXF','','DWG (*.dwg)')
         if not path:return
+        accepted,unitless_unit=self.dxf_unit_selection()
+        if not accepted:return
         def work(cancel):
             from tempfile import TemporaryDirectory
             from .geometry import read_dxf
             with TemporaryDirectory() as folder:
-                target=Path(folder)/'converted.dxf';odafc.convert(path,str(target));return read_dxf(target)
+                target=Path(folder)/'converted.dxf';odafc.convert(path,str(target));return read_dxf(target,unitless_unit=unitless_unit)
         def apply(result):
             data,unsupported=result;p=deepcopy(self.project)
             for key in ('strings','meshes'):p.workspace.setdefault(key,[]).extend(data[key])

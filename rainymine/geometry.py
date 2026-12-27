@@ -122,19 +122,50 @@ def write_obj(path,mesh):
     text='# RAINYMINE coordinates: project metres\n'+''.join('v '+' '.join(f'{x:.17g}' for x in p)+'\n' for p in mesh['vertices'])
     text+=''.join('f '+' '.join(str(i+1) for i in f)+'\n' for f in mesh['faces']);atomic_write(path,text)
 
-def read_dxf(path):
+def _dxf_metre_factor(doc,unitless_unit):
+    from ezdxf import units
+    code=doc.header.get('$INSUNITS',0)
+    # R12 and missing/zero INSUNITS do not provide a length unit.
+    if code==0:
+        if unitless_unit is None:
+            raise ValueError('DXF нэгж тодорхойгүй ($INSUNITS). Эх зургийн нэгжийг ил тод сонгоно уу.')
+        code=unitless_unit
+    if type(code) is not int or not 1<=code<=24:
+        raise ValueError('DXF уртын нэгжийн код буруу.')
+    try:
+        factor=units.conversion_factor(code,units.M)
+    except (TypeError,ValueError,IndexError) as exc:
+        raise ValueError(f'DXF нэгж дэмжигдэхгүй: {code}. Эх зургийг метрээр экспортлоно уу.') from exc
+    if not math.isfinite(factor) or factor<=0:
+        raise ValueError('DXF метрийн хувиргалт буруу.')
+    return factor
+
+def read_dxf(path,*,unitless_unit=None):
+    """Read supported modelspace geometry in project metres.
+
+    The explicit fallback is used only when INSUNITS is absent/zero. It is
+    never an override for a declared unit and does not establish a CRS.
+    """
     import ezdxf
     if Path(path).stat().st_size>32_000_000:raise ValueError('DXF файл хэт том.')
-    doc=ezdxf.readfile(path);strings=[];vertices=[];faces=[];unsupported={}
+    doc=ezdxf.readfile(path);factor=_dxf_metre_factor(doc,unitless_unit)
+    def metres(point):
+        return [float(value)*factor for value in point]
+    strings=[];vertices=[];faces=[];unsupported={}
     for e in doc.modelspace():
         kind=e.dxftype();points=None;closed=False
-        if kind=='LINE':points=[list(e.dxf.start),list(e.dxf.end)]
+        if kind=='LINE':points=[metres(e.dxf.start),metres(e.dxf.end)]
         elif kind=='LWPOLYLINE':
             if any(abs(p[4])>1e-12 for p in e.get_points()):raise ValueError('DXF bulge/нуман polyline дэмжихгүй.')
-            points=[list(p) for p in e.vertices_in_wcs()];closed=e.closed
-        elif kind=='POLYLINE' and not e.is_poly_face_mesh and not e.is_polygon_mesh:points=[list(v.dxf.location) for v in e.vertices];closed=e.is_closed
+            points=[metres(p) for p in e.vertices_in_wcs()];closed=e.closed
+        elif kind=='POLYLINE' and not e.is_poly_face_mesh and not e.is_polygon_mesh:
+            if e.has_arc or e.dxf.flags & 6:
+                raise ValueError('DXF нуман/curve-fit/spline polyline дэмжихгүй.')
+            # Legacy 2D vertices are OCS and elevation is held by POLYLINE,
+            # not the individual VERTEX. 3D polylines are already WCS.
+            points=[metres(p) for p in e.points_in_wcs()];closed=e.is_closed
         elif kind=='3DFACE':
-            p=[list(e.dxf.get(f'vtx{i}')) for i in range(4)];offset=len(vertices);vertices.extend(p[:3]);faces.append([offset,offset+1,offset+2])
+            p=[metres(e.dxf.get(f'vtx{i}')) for i in range(4)];offset=len(vertices);vertices.extend(p[:3]);faces.append([offset,offset+1,offset+2])
             if p[3]!=p[2]:vertices.append(p[3]);faces.append([offset,offset+2,offset+3])
         else:unsupported[kind]=unsupported.get(kind,0)+1
         if points:
