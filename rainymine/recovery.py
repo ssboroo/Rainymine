@@ -49,6 +49,23 @@ class RecoveryStore:
             raise ValueError('Invalid recovery metadata')
         return Project.from_dict(document['project']), document
 
+    def adopt(self, path):
+        """Move a validated snapshot into this session without losing the source."""
+        source = Path(path)
+        # An alternate spelling of a current-session path (relative path,
+        # "..", or an alias) must not be adopted and then unlinked.
+        if source.resolve() in (self.path.resolve(), self.previous.resolve()):
+            raise ValueError('Recovery already belongs to this session')
+        project, document = self.read(source)
+        self.write(project, document.get('original_path'))
+        try:
+            source.unlink()
+        except OSError:
+            # The new current-session copy is already durable. A duplicate is
+            # safer than failing the restore or deleting the only good copy.
+            pass
+        return project, document
+
     def candidates(self):
         result = []
         for path in self.root.glob('*.recovery'):
