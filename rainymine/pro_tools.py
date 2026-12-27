@@ -154,12 +154,13 @@ class ProTools(FoundationTools):
         config=self.params('Reference RAINYMINE ENU өнцөг ба хүлцэл — инженерийн баталгаа биш',{'Reference azimuth':90,'Reference dip':0,'Reference roll':0,'Coordinate tolerance m':.001,'Dimension tolerance m':.001,'Grade absolute':.001,'Grade relative':.01})
         if not config:return
         angles=[float(config['Reference '+k]) for k in ('azimuth','dip','roll')]
+        crs, unit = self.project.crs_code, self.project.grade_unit
         def apply(report):
             p=deepcopy(self.project);p.workspace.setdefault('engineering_runs',[]).append({'tool':'External block geometry reference','report':report})
             self.commit(p)
-            QMessageBox.information(self,'Reference comparison','Numerical pass: '+str(report['numerical_pass'])+'\nIndependent review: PENDING')
+            QMessageBox.information(self,'Reference comparison','Numerical pass: '+str(report['numerical_pass'])+'\nReference CRS/grade unit: '+report['reference_metadata']['status']+'\nIndependent review: PENDING')
             self.show_rows('Geometry / grade reference',report['rows'])
-        self.launch_task('Reference харьцуулах…',lambda cancel:compare_block_geometry(model,path,angles,cancel=cancel,**dict(zip(('coordinate_tolerance','dimension_tolerance','grade_absolute','grade_relative'),[float(config[k]) for k in ('Coordinate tolerance m','Dimension tolerance m','Grade absolute','Grade relative')]))),apply)
+        self.launch_task('Reference харьцуулах…',lambda cancel:compare_block_geometry(model,path,angles,cancel=cancel,model_crs=crs,grade_unit=unit,**dict(zip(('coordinate_tolerance','dimension_tolerance','grade_absolute','grade_relative'),[float(config[k]) for k in ('Coordinate tolerance m','Dimension tolerance m','Grade absolute','Grade relative')]))),apply)
 
 
     def add_mesh(self,mesh,report=None):

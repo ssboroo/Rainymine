@@ -145,7 +145,7 @@ def create_validation_pack(project,block_reference,trajectory_reference,metadata
     density=settings.get('density');density=None if density in ('',None) else _finite(density)
     if density is not None and density<=0:raise ValueError('Fallback density must be positive')
     if cancel and cancel():raise RuntimeError('CP validation cancelled')
-    comparator=compare_reference(model,block_reference,tolerance,absolute,relative,project.grade_unit,density)
+    comparator=compare_reference(model,block_reference,tolerance,absolute,relative,project.grade_unit,density,model_crs=project.crs_code)
     reference,reference_digest=_reference_blocks(block_reference);actual=model['blocks']
     if reference_digest!=comparator['reference_sha256']:raise ValueError('Reference file changed during validation; retry with a stable snapshot')
     trajectory=trajectory_comparison(project,trajectory_reference,tolerance,cancel)
