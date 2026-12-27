@@ -122,13 +122,19 @@ class DiskModel:
         except Exception:self.db.rollback();raise
 
     def undo(self,redo=False):
-        cursor=int(self.db.execute('SELECT value FROM metadata WHERE key="cursor"').fetchone()[0])
-        query='SELECT min(id) FROM revisions WHERE id>?' if redo else 'SELECT id FROM revisions WHERE id=?'
-        row=self.db.execute(query,(cursor,)).fetchone()
-        if not row or row[0] is None:return False
-        revision=row[0];prefix='n' if redo else 'o'
+        # Acquire the database write transaction before reading history. A
+        # second connection could otherwise edit/undo and reuse a revision ID
+        # between our SELECT and BEGIN, leaving blocks and cursor inconsistent.
+        # If BEGIN fails, do not roll back a transaction we did not start.
+        self.db.execute('BEGIN IMMEDIATE')
         try:
-            self.db.execute('BEGIN IMMEDIATE')
+            cursor=int(self.db.execute('SELECT value FROM metadata WHERE key="cursor"').fetchone()[0])
+            query='SELECT min(id) FROM revisions WHERE id>?' if redo else 'SELECT id FROM revisions WHERE id=?'
+            row=self.db.execute(query,(cursor,)).fetchone()
+            if not row or row[0] is None:
+                self.db.rollback()
+                return False
+            revision=row[0];prefix='n' if redo else 'o'
             self.db.execute(f'''UPDATE blocks SET grade=c.{prefix}g,density=c.{prefix}d,domain=c.{prefix}z FROM changes c WHERE c.revision=? AND c.block_id=blocks.id''',(revision,))
             previous=self.db.execute('SELECT max(id) FROM revisions WHERE id<?',(revision,)).fetchone()[0] or 0
             self.db.execute('UPDATE metadata SET value=? WHERE key="cursor"',(str(revision if redo else previous),));self.db.commit()
