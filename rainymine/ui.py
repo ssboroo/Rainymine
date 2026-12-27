@@ -171,9 +171,17 @@ class Window(QMainWindow):
         if result==QMessageBox.StandardButton.Save:return bool(self.save())
         return result==QMessageBox.StandardButton.Discard
     def new(self):
-        if self.may_discard():self.recovery.clear();self.project=Project();self.path=None;self.dirty=False;self.refresh()
+        if not self.may_discard():return
+        def run():
+            self.recovery.clear();self.project=Project();self.path=None;self.dirty=False;self.refresh()
+            return True
+        self.guard(run)
     def open_demo(self):
-        if self.may_discard():self.recovery.clear();self.project=demo();self.path=None;self.dirty=False;self.refresh()
+        if not self.may_discard():return
+        def run():
+            self.recovery.clear();self.project=demo();self.path=None;self.dirty=False;self.refresh()
+            return True
+        self.guard(run)
     def open(self):
         if not self.may_discard():return
         path,_=QFileDialog.getOpenFileName(self,'Төсөл нээх','','RAINYMINE төсөл (*.rmine)')
