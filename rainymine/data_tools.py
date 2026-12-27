@@ -45,16 +45,29 @@ class History:
     def trim(self,stack):
         while len(stack)>self.limit or (stack and self.retained_bytes>self.max_bytes):stack.pop(0)
     def apply(self,current,candidate,label):
-        candidate.validate();self.redo_items=[];self.undo_items.append((label,self.pack(current)))
-        self.trim(self.undo_items);return candidate
+        candidate.validate()
+        # Finish serialization before discarding the redo branch.
+        snapshot=self.pack(current)
+        self.undo_items.append((label,snapshot))
+        self.redo_items.clear()
+        self.trim(self.undo_items)
+        return candidate
     def undo(self,current):
         if not self.undo_items:return current
-        label,p=self.undo_items.pop();restored=self.unpack(p)
-        self.redo_items.append((label,self.pack(current)));self.trim(self.redo_items);return restored
+        return self._transfer(current,self.undo_items,self.redo_items)
     def redo(self,current):
         if not self.redo_items:return current
-        label,p=self.redo_items.pop();restored=self.unpack(p)
-        self.undo_items.append((label,self.pack(current)));self.trim(self.undo_items);return restored
+        return self._transfer(current,self.redo_items,self.undo_items)
+    def _transfer(self,current,source,destination):
+        # Decode and encode before consuming a snapshot. If either fails,
+        # both history stacks and the caller's current project stay intact.
+        label,p=source[-1]
+        restored=self.unpack(p)
+        snapshot=self.pack(current)
+        destination.append((label,snapshot))
+        source.pop()
+        self.trim(destination)
+        return restored
 
 def validate_mapping(kind, mapping, headers=None):
     """Require complete, one-to-one mappings; never silently remap a profile."""
