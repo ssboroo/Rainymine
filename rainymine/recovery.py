@@ -9,24 +9,23 @@ from .core import Project, MAX_FILE, atomic_write, finite
 
 
 class RecoveryStore:
-    def __init__(self, root, session=None):
+    def __init__(self, root, session=None, *, live=False):
         self.root = Path(root)
         self.session = session or uuid.uuid4().hex
         if not self.session.isalnum():
             raise ValueError('Invalid recovery session')
         self.path = self.root / (self.session + '.recovery')
         self.previous = self.root / (self.session + '.previous.recovery')
+        self._live = live
+        self._lease = None
 
     @contextmanager
-    def _mutation_lock(self):
-        """Serialize writers/restore/clear sharing one local recovery directory.
-
-        Keep the lock file itself: deleting a lock path can split the lock
-        across different file objects on POSIX. The OS releases the lock on
-        handle close, including process exit; contention never waits in the UI.
-        """
+    def _file_lock(self, path, busy_message):
+        """Nonblocking OS lock on a stable path, released on process death."""
         self.root.mkdir(parents=True, exist_ok=True)
-        with (self.root / '.mutation.lock').open('a+b') as handle:
+        # Never unlink a lock file: on POSIX that can split the lock across
+        # two different inodes while another process still holds a handle.
+        with path.open('a+b') as handle:
             handle.seek(0)
             try:
                 if os.name == 'nt':
@@ -36,12 +35,10 @@ class RecoveryStore:
                     import fcntl
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:
-                raise OSError('Recovery directory cannot be locked; retry when free') from exc
+                raise OSError(busy_message) from exc
             try:
                 yield
             finally:
-                # Explicit unlock avoids a possible delayed release on Windows.
-                # Close is still the fallback if unlock fails or the process dies.
                 try:
                     if os.name == 'nt':
                         handle.seek(0)
@@ -51,8 +48,55 @@ class RecoveryStore:
                 except OSError:
                     pass
 
+    def _mutation_lock(self):
+        """Serialize all recovery mutations sharing one local directory."""
+        return self._file_lock(self.root / '.mutation.lock',
+                               'Recovery directory cannot be locked; retry when free')
+
+    def _session_lock(self, session):
+        return self._file_lock(self.root / (session + '.lease'),
+                               'Recovery session is still active or cannot be locked')
+
+    def _snapshot_session(self, path):
+        canonical = Path(path).resolve()
+        if canonical.parent != self.root.resolve():
+            raise ValueError('Recovery must be inside the recovery directory')
+        name = canonical.name
+        suffix = '.previous.recovery' if name.endswith('.previous.recovery') else '.recovery'
+        if not name.endswith(suffix) or not name[:-len(suffix)].isalnum():
+            raise ValueError('Invalid recovery snapshot name')
+        return name[:-len(suffix)]
+
+    def _ensure_live_lease(self):
+        """Before publishing an autosave, hold a lease until window close.
+
+        Lazy acquisition allows opening the app even when the recovery folder
+        is unavailable. A backup must not be published without its lease.
+        """
+        if self._live and self._lease is None:
+            lease = self._session_lock(self.session)
+            lease.__enter__()
+            self._lease = lease
+
+    @contextmanager
+    def _own_session_lock(self):
+        # Headless callers do not hold a lifetime lease, but their mutations
+        # must still respect a live window with the same session identifier.
+        if self._live:
+            self._ensure_live_lease()
+            yield
+        else:
+            with self._session_lock(self.session):
+                yield
+
+    def release(self):
+        """Release the lifetime lease on orderly close; never delete snapshots."""
+        if self._lease is not None:
+            lease, self._lease = self._lease, None
+            lease.__exit__(None, None, None)
+
     def write(self, project, original_path=None):
-        with self._mutation_lock():
+        with self._own_session_lock(), self._mutation_lock():
             return self._write_locked(project, original_path)
 
     def _write_locked(self, project, original_path=None):
@@ -95,10 +139,11 @@ class RecoveryStore:
         # "..", or an alias) must not be adopted and then unlinked.
         if source.resolve() in (self.path.resolve(), self.previous.resolve()):
             raise ValueError('Recovery already belongs to this session')
-        # Hold the same lock from source validation through publication and
-        # cleanup. Otherwise another session can replace source after read()
-        # and the unlink below can remove a newer, unadopted snapshot.
-        with self._mutation_lock():
+        session = self._snapshot_session(source)
+        # The lifetime lease rejects even an idle window's snapshots. Hold
+        # the directory mutation lock and the source lease until publication
+        # and cleanup complete; a stale candidate cannot bypass this check.
+        with self._own_session_lock(), self._mutation_lock(), self._session_lock(session):
             project, document = self.read(source)
             self._write_locked(project, document.get('original_path'))
             try:
@@ -115,7 +160,11 @@ class RecoveryStore:
             if path in (self.path, self.previous):
                 continue
             try:
-                project, document = self.read(path)
+                session = self._snapshot_session(path)
+                # Do not offer either generation of an active window. Probe
+                # again in adopt(), because this list may become stale.
+                with self._session_lock(session):
+                    project, document = self.read(path)
                 result.append({'path': path, 'name': project.name,
                                'saved_at': document['saved_at'],
                                'original_path': document.get('original_path')})
@@ -125,6 +174,6 @@ class RecoveryStore:
         return sorted(result, key=lambda item: item['saved_at'], reverse=True)
 
     def clear(self):
-        with self._mutation_lock():
+        with self._own_session_lock(), self._mutation_lock():
             self.previous.unlink(missing_ok=True)
             self.path.unlink(missing_ok=True)
