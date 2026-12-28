@@ -142,6 +142,88 @@ def interaction_lod(poly,maximum=25000):
     return mask
 
 
+class DiskWorkspaceOverlay:
+    """One bounded, read-only disk snapshot in the existing scene coordinates.
+
+    Kept separate from polygon/cell-based desktop actors: those pipelines
+    must not interpret the glyph centres as source mesh cells.
+    """
+    def __init__(self, payload, scene_origin, name, hidden_note):
+        import vtk
+        from .scene import readable_text
+        if payload.get('kind') != 'blocks' or not 1 <= len(payload['xyz']) <= 100000:
+            raise ValueError('Expected 1–100000 sampled disk blocks')
+        self.poly, self.origin = preview_polydata(payload)
+        self.mapper = preview_mapper(self.poly, payload)
+        self.payload = payload
+        self.actor = vtk.vtkActor()
+        self.actor.SetMapper(self.mapper)
+        # Local float glyph centres, double precision actor offset into the
+        # existing scene. Do not change drillhole/mesh coordinate origins.
+        offset = self.origin - np.asarray(scene_origin, dtype=float)
+        self.actor.SetPosition(*offset)
+        # Main-cell picker cannot identify GPU glyphs. Never return an
+        # invented desktop block ID; use the dedicated viewer for picking.
+        self.actor.PickableOff()
+        self.outline = source_outline(payload, self.origin)
+        if self.outline is not None:
+            self.outline.SetPosition(*offset)
+        self.lookup = vtk.vtkLookupTable()
+        known = np.asarray(payload['grade'], dtype=float)
+        known = known[np.isfinite(known)]
+        limits = (float(known.min()), float(known.max())) if len(known) else (0., 1.)
+        if limits[0] == limits[1]:
+            limits = (limits[0], limits[0]+1.)
+        self.lookup.SetNanColor(.65,.69,.72,1)
+        self.lookup.SetRange(*limits)
+        self.lookup.Build()
+        self.mapper.SetLookupTable(self.lookup)
+        self.mapper.SetScalarRange(*limits)
+        self.legend = vtk.vtkScalarBarActor()
+        self.legend.SetLookupTable(self.lookup)
+        self.legend.SetTitle('Disk grade ' + payload['grade_unit'])
+        self.legend.SetWidth(.11); self.legend.SetHeight(.35); self.legend.SetPosition(.86,.12)
+        for prop in (self.legend.GetTitleTextProperty(), self.legend.GetLabelTextProperty()):
+            readable_text(prop)
+        self.legend.PickableOff()
+        self.note = vtk.vtkTextActor()
+        self.note.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
+        self.note.SetPosition(.02,.025)
+        self.note.GetTextProperty().SetFontSize(12)
+        readable_text(self.note.GetTextProperty())
+        self.note.PickableOff()
+        self.summary = (f"{name} · {len(payload['xyz']):,} / {payload['source_points']:,}"
+                        f" · {payload.get('sampling', 'sample')}")
+        self.hidden_note = hidden_note
+        self.set_visible(True)
+
+    def attach(self, renderer):
+        renderer.AddActor(self.actor)
+        if self.outline is not None:
+            renderer.AddActor(self.outline)
+        renderer.AddActor2D(self.legend)
+        renderer.AddActor2D(self.note)
+
+    def detach(self, renderer):
+        renderer.RemoveActor(self.actor)
+        if self.outline is not None:
+            renderer.RemoveActor(self.outline)
+        renderer.RemoveActor2D(self.legend)
+        renderer.RemoveActor2D(self.note)
+
+    def set_visible(self, visible):
+        self.actor.SetVisibility(visible)
+        if self.outline is not None:
+            self.outline.SetVisibility(visible)
+        self.legend.SetVisibility(visible)
+        self.note.SetInput(self.summary if visible else self.summary + '\n' + self.hidden_note)
+
+    def bounds(self):
+        if not self.actor.GetVisibility():
+            return None
+        return (self.outline if self.outline is not None else self.actor).GetBounds()
+
+
 class LargePreviewFactory:
     @staticmethod
     def show(parent,payload,title):
