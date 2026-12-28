@@ -107,13 +107,16 @@ def source_outline(payload, origin):
     return actor
 
 
-def pick_blocks_ray(ray_origin,ray_direction,payload):
+def pick_blocks_ray(ray_origin,ray_direction,payload,max_distance=float('inf')):
     """Vectorised world-space ray/oriented-box test, returning original source ID."""
     from .spatial import search_basis
     origin=np.asarray(ray_origin,dtype=float);direction=np.asarray(ray_direction,dtype=float)
-    if origin.shape!=(3,) or direction.shape!=(3,) or not np.isfinite(origin).all() or not np.isfinite(direction).all() or np.linalg.norm(direction)<1e-12:
+    if origin.shape!=(3,) or direction.shape!=(3,) or not np.isfinite(origin).all() or not np.isfinite(direction).all():
         raise ValueError('Picking ray буруу.')
-    direction/=np.linalg.norm(direction);basis=search_basis(*payload.get('grid_angles',[90,0,0]))
+    norm=float(np.linalg.norm(direction));max_distance=float(max_distance)
+    if not math.isfinite(norm) or norm<1e-12 or math.isnan(max_distance) or max_distance<0:
+        raise ValueError('Picking ray буруу.')
+    direction=direction/norm;basis=search_basis(*payload.get('grid_angles',[90,0,0]))
     xyz=np.asarray(payload['xyz']);sizes=np.asarray(payload['sizes']);d=direction@basis
     best_distance=float('inf');best_index=None
     for start in range(0,len(xyz),65536):
@@ -124,7 +127,7 @@ def pick_blocks_ray(ray_origin,ray_direction,payload):
             else:
                 a=(-half[:,axis]-delta[:,axis])/d[axis];b=(half[:,axis]-delta[:,axis])/d[axis]
                 low[:,axis]=np.minimum(a,b);high[:,axis]=np.maximum(a,b)
-        entry=np.maximum(low.max(axis=1),0);exit=high.min(axis=1);valid&=exit>=entry
+        entry=np.maximum(low.max(axis=1),0);exit=high.min(axis=1);valid&=(exit>=entry)&(entry<=max_distance)
         if valid.any():
             distances=np.where(valid,entry,np.inf);index=int(np.argmin(distances))
             if distances[index]<best_distance:best_distance=float(distances[index]);best_index=start+index
@@ -156,14 +159,19 @@ class DiskWorkspaceOverlay:
         self.poly, self.origin = preview_polydata(payload)
         self.mapper = preview_mapper(self.poly, payload)
         self.payload = payload
+        self.scene_origin = np.asarray(scene_origin, dtype=float).copy()
+        self.interaction_mode = None
+        self.mode_note = ''
+        self.result_note = ''
+        self.measure_anchor = None
         self.actor = vtk.vtkActor()
         self.actor.SetMapper(self.mapper)
         # Local float glyph centres, double precision actor offset into the
         # existing scene. Do not change drillhole/mesh coordinate origins.
         offset = self.origin - np.asarray(scene_origin, dtype=float)
         self.actor.SetPosition(*offset)
-        # Main-cell picker cannot identify GPU glyphs. Never return an
-        # invented desktop block ID; use the dedicated viewer for picking.
+        # Ordinary cell pickers cannot identify GPU glyphs. Only an explicit
+        # disk-only ray mode may inspect these sampled source blocks.
         self.actor.PickableOff()
         self.outline = source_outline(payload, self.origin)
         if self.outline is not None:
@@ -195,6 +203,27 @@ class DiskWorkspaceOverlay:
         self.summary = (f"{name} · {len(payload['xyz']):,} / {payload['source_points']:,}"
                         f" · {payload.get('sampling', 'sample')}")
         self.hidden_note = hidden_note
+        # A wireframe follows the actual oriented source block; the ruler
+        # links world-space block centres (not nearest surface intersections).
+        cube = vtk.vtkCubeSource()
+        cube_mapper = vtk.vtkPolyDataMapper()
+        cube_mapper.SetInputConnection(cube.GetOutputPort())
+        self.selection_actor = vtk.vtkActor()
+        self.selection_actor.SetMapper(cube_mapper)
+        self.selection_actor.GetProperty().SetRepresentationToWireframe()
+        self.selection_actor.GetProperty().SetColor(1., .45, .05)
+        self.selection_actor.GetProperty().SetLineWidth(3)
+        self.selection_actor.PickableOff()
+        self.selection_actor.VisibilityOff()
+        self.ruler_line = vtk.vtkLineSource()
+        line_mapper = vtk.vtkPolyDataMapper()
+        line_mapper.SetInputConnection(self.ruler_line.GetOutputPort())
+        self.ruler_actor = vtk.vtkActor()
+        self.ruler_actor.SetMapper(line_mapper)
+        self.ruler_actor.GetProperty().SetColor(.9, .15, .1)
+        self.ruler_actor.GetProperty().SetLineWidth(3)
+        self.ruler_actor.PickableOff()
+        self.ruler_actor.VisibilityOff()
         self.set_visible(True)
 
     def attach(self, renderer):
@@ -203,6 +232,8 @@ class DiskWorkspaceOverlay:
             renderer.AddActor(self.outline)
         renderer.AddActor2D(self.legend)
         renderer.AddActor2D(self.note)
+        renderer.AddActor(self.selection_actor)
+        renderer.AddActor(self.ruler_actor)
 
     def detach(self, renderer):
         renderer.RemoveActor(self.actor)
@@ -210,13 +241,99 @@ class DiskWorkspaceOverlay:
             renderer.RemoveActor(self.outline)
         renderer.RemoveActor2D(self.legend)
         renderer.RemoveActor2D(self.note)
+        renderer.RemoveActor(self.selection_actor)
+        renderer.RemoveActor(self.ruler_actor)
 
     def set_visible(self, visible):
         self.actor.SetVisibility(visible)
         if self.outline is not None:
             self.outline.SetVisibility(visible)
         self.legend.SetVisibility(visible)
-        self.note.SetInput(self.summary if visible else self.summary + '\n' + self.hidden_note)
+        if not visible:
+            # Never retain a pending endpoint or intercept ordinary clicks
+            # after a clipping operation hides this snapshot.
+            self.set_interaction_mode(None)
+        self._update_note()
+
+    def _update_note(self):
+        lines = [self.summary]
+        if not self.actor.GetVisibility():
+            lines.append(self.hidden_note)
+        else:
+            lines.extend(t for t in (self.mode_note, self.result_note) if t)
+        self.note.SetInput('\n'.join(lines))
+
+    def set_interaction_mode(self, mode, note=''):
+        if mode not in (None, 'inspect', 'measure'):
+            raise ValueError('Unknown disk selection mode')
+        if mode is not None and not self.actor.GetVisibility():
+            raise ValueError('Disk snapshot is hidden by clipping')
+        self.interaction_mode = mode
+        self.mode_note = note if mode else ''
+        self.result_note = ''
+        self.measure_anchor = None
+        self.selection_actor.VisibilityOff()
+        self.ruler_actor.VisibilityOff()
+        self._update_note()
+
+    def set_result_note(self, note):
+        self.result_note = note
+        self._update_note()
+
+    def pick_display(self, renderer, x, y):
+        """Disk-only ray over visible sampled blocks, bounded by camera depth."""
+        if self.interaction_mode is None or not self.actor.GetVisibility():
+            return None
+        self.selection_actor.VisibilityOff()
+        self.ruler_actor.VisibilityOff()
+        ray = []
+        for depth in (0., 1.):
+            renderer.SetDisplayPoint(x, y, depth)
+            renderer.DisplayToWorld()
+            point = np.asarray(renderer.GetWorldPoint(), dtype=float)
+            if not np.isfinite(point).all() or abs(point[3]) < 1e-15:
+                raise ValueError('Invalid camera picking ray')
+            # Convert VTK scene-local coordinates to the source's world metres.
+            ray.append(point[:3]/point[3] + self.scene_origin)
+        direction = ray[1]-ray[0]
+        hit = pick_blocks_ray(ray[0], direction, self.payload,
+                              max_distance=np.linalg.norm(direction))
+        if hit is None:
+            # A deliberate miss never selects an unsampled/hidden block.
+            # A pending first endpoint remains available for a second hit.
+            return None
+        from .spatial import search_basis
+        import vtk
+        pos = hit['position']
+        centre = np.asarray(self.payload['xyz'][pos], dtype=float)
+        size = np.asarray(self.payload['sizes'][pos], dtype=float)
+        value = float(self.payload['grade'][pos])
+        transform = vtk.vtkMatrix4x4()
+        basis = search_basis(*self.payload.get('grid_angles',[90,0,0]))
+        for i in range(3):
+            for j in range(3):
+                transform.SetElement(i,j,float(basis[i,j]*size[j]))
+            transform.SetElement(i,3,float(centre[i]-self.scene_origin[i]))
+        self.selection_actor.SetUserMatrix(transform)
+        self.selection_actor.VisibilityOn()
+        result = {'source_index':hit['source_index'], 'centre':centre.tolist(),
+                  'size':size.tolist(), 'grade':value if math.isfinite(value) else None,
+                  'grade_unit':self.payload['grade_unit']}
+        if self.interaction_mode == 'measure':
+            if self.measure_anchor is None:
+                self.measure_anchor = (hit['source_index'], centre.copy())
+                result['awaiting_second'] = True
+            else:
+                first_id, first = self.measure_anchor
+                delta = centre-first
+                self.measure_anchor = None
+                self.ruler_line.SetPoint1(*(first-self.scene_origin))
+                self.ruler_line.SetPoint2(*(centre-self.scene_origin))
+                self.ruler_actor.VisibilityOn()
+                result['measurement'] = {'from_id':first_id, 'to_id':hit['source_index'],
+                                         'distance':float(np.linalg.norm(delta)),
+                                         'delta_z':float(delta[2])}
+        return result
 
     def bounds(self):
         if not self.actor.GetVisibility():
