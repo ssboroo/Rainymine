@@ -44,7 +44,7 @@ class Window(QMainWindow):
         super().__init__();self.setWindowTitle(f'RAINYMINE {__version__} • Геологи ба 3D өрөмдлөг');self.resize(1440,900);self.setMinimumSize(1050,700)
         self.project=Project() if empty else demo();self.path=None;self.dirty=False;self.pick_points=[];self.measure_mode=False
         from .recovery import RecoveryStore
-        self.recovery = RecoveryStore(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)) / 'recovery')
+        self.recovery = RecoveryStore(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)) / 'recovery', live=True)
         self.setStyleSheet(STYLE)
         self.build_ui();self.scene=Scene(self.vtk.GetRenderWindow())
         self.vtk.GetRenderWindow().SetMultiSamples(0)
@@ -301,6 +301,7 @@ class Window(QMainWindow):
         if self.may_discard():
             try:self.recovery.clear()
             except OSError:pass
+            self.autosave.stop();self.recovery.release()
             self.vtk.Finalize();event.accept()
         else:event.ignore()
 
