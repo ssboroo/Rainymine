@@ -56,6 +56,7 @@ class Scene:
         self.legend.GetTitleTextProperty().SetColor(.8,.86,.94)
         self.renderer.AddActor2D(self.legend)
         self.marker=None;self.cutaway=False;self.cutaway_pipeline=[];self.coordinate_grid=None;self.presentation_enabled=False;self.coordinate_text=None
+        self.disk_overlay=None
 
     def local(self,p):return tuple(p[i]-self.origin[i] for i in range(3))
 
@@ -66,7 +67,7 @@ class Scene:
             lines.InsertNextCell(2);lines.InsertCellPoint(a);lines.InsertCellPoint(b);scalars.InsertNextValue(value);self.cell_holes.append(trajectory.collar.hole_id)
 
     def load(self,project):
-        project.validate();self.project=project;self.cell_holes=[]
+        project.validate();self.clear_disk_overlay(render=False);self.project=project;self.cell_holes=[]
         if self.block_highlight:self.renderer.RemoveActor(self.block_highlight);self.block_highlight=None
         self.selected_hole=None
         for actor in self.actors.values():self.renderer.RemoveActor(actor)
@@ -235,9 +236,45 @@ class Scene:
         from .render_controls import clip_actor
         clip_actor(self,actor);self.renderer.AddActor(actor);self.block_highlight=actor;self.window.Render();return len(selected)
 
+    def show_disk_overlay(self, payload, name, hidden_note):
+        from pyproj import CRS
+        from .large_view import DiskWorkspaceOverlay
+        if self.project is None or not self.project.crs_code:
+            raise ValueError('Projected metre project CRS required for disk overlay')
+        reference = CRS.from_user_input(self.project.crs_code)
+        if (not reference.is_projected
+                or any(abs(a.unit_conversion_factor - 1) > 1e-9 for a in reference.axis_info[:2])
+                or CRS.from_user_input(payload['crs']) != reference
+                or payload['grade_unit'] != self.project.grade_unit):
+            raise ValueError('Disk overlay CRS / grade unit must match project settings')
+        # Construct first; a rejected or failed read must leave the prior view.
+        overlay = DiskWorkspaceOverlay(payload, self.origin, name, hidden_note)
+        self.clear_disk_overlay(render=False)
+        overlay.attach(self.renderer)
+        self.disk_overlay = overlay
+        self.sync_disk_overlay()
+        self.reset()
+
+    def clear_disk_overlay(self, render=True):
+        if self.disk_overlay is not None:
+            self.disk_overlay.detach(self.renderer)
+            self.disk_overlay = None
+            if render:
+                self.reset()
+
+    def sync_disk_overlay(self):
+        # Clipping a glyph-centre polydata as if it contained block faces
+        # would give misleading sections. Hide the snapshot while clipping.
+        if self.disk_overlay is not None:
+            from .render_controls import options
+            clipped = (self.section is not None or self.cutaway
+                       or options(self.project.workspace)['clip_bounds'] is not None)
+            self.disk_overlay.set_visible(not clipped)
+
     def apply_render_controls(self):
         from .render_controls import apply_render_options
         apply_render_options(self)
+        self.sync_disk_overlay()
 
     def add_poly(self,key,poly,color,opacity=1.,line=False,scalar=False):
         mapper=vtk.vtkPolyDataMapper();mapper.SetInputData(poly)
@@ -430,6 +467,9 @@ class Scene:
             return
         bounds = [poly.GetBounds() for key,poly in self.sources.items()
                   if poly.GetNumberOfPoints() and self.actors[key].GetVisibility()]
+        overlay_bounds = self.disk_overlay.bounds() if self.disk_overlay is not None else None
+        if overlay_bounds is not None:
+            bounds.append(overlay_bounds)
         if not bounds:
             return
         extent = [min(b[i] for b in bounds) if i%2==0 else max(b[i] for b in bounds) for i in range(6)]
