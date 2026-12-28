@@ -378,7 +378,7 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
                    ('Огтлол', 'section', self.open_section_controls), ('Хэмжих', 'measure', lambda: self.measure.setChecked(not self.measure.isChecked())),
                    ('Хайх', 'search', self.focus_search), ('Шилжүүлэх', 'pan', self.pan_view),
                    ('Эргүүлэх', 'rotate', self.rotate_view), ('Томруулах', 'zoom', self.zoom_view),
-                   ('Сонгох', 'pick', lambda: self.measure.setChecked(False)), ('Тохиргоо', 'gear', self.settings),
+                   ('Сонгох', 'pick', self.ordinary_scene_selection), ('Тохиргоо', 'gear', self.settings),
                    ('Жишээ ажиллуулах', 'play', self.training_example),
                    ('Төхөөрөмж шалгах', 'device', self.check_device)]
         for title, kind, callback in actions:
@@ -614,7 +614,18 @@ class WorkspaceWorkbench(StrataTools, ProductTools, EbmzTools, V2Tools, ProTools
         self.refresh_layers()
         self.show_block_properties(index.row())
 
+    def ordinary_scene_selection(self):
+        self.disk_workspace_exit_interaction()
+        self.measure.setChecked(False)
+
+    def toggle_measure(self, enabled):
+        if enabled:
+            self.disk_workspace_exit_interaction()
+        super().toggle_measure(enabled)
+
     def on_click(self, obj, event):
+        if self.disk_workspace_click():
+            return
         super().on_click(obj, event)
         if not hasattr(self, 'block_table') or self.measure_mode:
             return
