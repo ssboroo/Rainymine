@@ -65,3 +65,14 @@ block model-ийн хүснэгтэд 50 сая блок нэмээгүй, ту�
 [BSD-3-Clause лиценз](https://github.com/Kitware/VTK/blob/v9.3.1/Copyright.txt)
 холбоосыг хадгалав. Түгээлтийн notice/security, бодит Windows GPU
 нийцлийн эцсийн шалгалт хэвээр.
+
+
+## 2026-12-28 · Үндсэн 3D workspace-ийн дискэн түүвэр
+
+**Мэргэжлийн хэрэгсэл → Дискэн блок сан → Үндсэн 3D-д дискэн блок харуулах…** командыг сонгож, өмнө нь холбоотой .rmdb-г сонгоно. Уншилт cancellable worker-д; нэг удаад хамгийн ихдээ 100,000 эх блокийн snapshot үндсэн viewport-д гарна. Тусдаа 3D viewer болон .rmine-ийн жижиг блок хүснэгт өөрчлөгдөхгүй. Эх CRS/агуулгын нэгж төсөлтэй таарах ёстой. Өөр CRS/нэгжийг автоматаар хөрвүүлэхгүй.
+
+- Цооног/mesh-ийн scene origin өөрчлөгдөхгүй. Glyph-ийн local float координат ба double actor offset ашиглаж дэлхийн координатад тааруулна. Харагдацын camera fit-д disk extent орно. Түүвэрлэлтийн төрөл, дүрсэлсэн/эх тоог viewport дээр үзүүлнэ; саарал = NULL. Бүтэн source bounds мэдэгдсэн тохиолдолд л outline харуулна.
+- Энэ нь түр read-only snapshot: үндсэн scene-ийн polygon cell-picker-д ID зохиож өгөхгүйн тулд non-pickable. Эх ID сонгох, төв хооронд хэмжихдээ тусдаа disk preview ашиглана. Огтлол, cutaway, clipping box идэвхтэй үед overlay нуугдана, шалтгааныг viewport-д бичнэ. Түүврийн cutaway/section буюу live LOD биш. Project/scene rebuild-д overlay арилна; диск өөрчлөгдсөн бол дахин уншина. **Үндсэн 3D-ийн дискэн дүрс арилгах** командаар гар аргаар арилгана. Өгөгдлийн файл, төслийн undo/dirty state-д өөрчлөлт оруулахгүй.
+- Linux, Python 3.12.16, VTK 9.3.1, PySide6 Essentials 6.8.3, pyproj 3.7.1: `test_disk_workspace_overlay.py` **5/5**, `test_disk_preview_spatial.py` **6/6**. Шинэ тест нь 200,000 мөрийн SQLite, эх ID/NULL, world coordinates, дөрвөн camera чиглэл өргөн/нарийн viewport, clipping, project/file hash, GUI command callback (worker mock), устгал ба солилтыг шалгана.
+- Тусдаа synthetic 1,000,000 блокийн CPU хэмжилт (100×100×100, 5 м, Linux, render callback mock): 99,452 эх блокийн түүвэр; create 1.777 с; preview + SQLite quick_check 0.634 с; VTK overlay/camera pipeline 0.371 с; нийт process peak RSS 225.2 MiB; quick_check OK. Энэ нь бодит render, FPS, GPU эсвэл 10/50 сая блокийн баталгаа биш.
+- [VTK 9.3 glyph mapper](https://vtk.org/doc/nightly/release/9.3/html/classvtkGlyph3DMapper.html) ашигласан, [BSD-3-Clause](https://github.com/Kitware/VTK/blob/v9.3.1/Copyright.txt). Одоо байгаа dependency-г дахин ашиглав, шинэ багц эсвэл гуравдагч талын код хуулж оруулаагүй. Windows CI болон бодит GPU/ордын хяналт үлдсэн.
