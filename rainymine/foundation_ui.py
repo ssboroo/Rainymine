@@ -19,7 +19,7 @@ class FoundationTools:
 
     def build_foundation_menu(self,menu):
         groups=[('Төслийн багц',[('Төслийн бүрэн багц хадгалах…',self.project_pack_export),('Төслийн багц сэргээх…',self.project_pack_import)]),('Ажлын урсгал', [('Импорт → QA/QC → Үнэлгээ → Экспорт…',self.workflow_dialog)]),
-                ('Дискэн блок сан',[('Том блок сан үүсгэх…',self.disk_create),('Блок сан холбох…',self.disk_attach),('Дискэн IDW үнэлгээ…',self.disk_estimate),('Дискэн Pseudoflow pit…',self.disk_pit),('Дискэн блок засах…',self.disk_edit),('Дискэн өөрчлөлт буцаах',lambda:self.disk_undo(False)),('Дискэн өөрчлөлт сэргээх',lambda:self.disk_undo(True)),('Дискэн блок 3D харах…',self.disk_preview),('Дискэн тонн / металл…',self.disk_totals),('Дискэн блок CSV экспорт…',self.disk_export)]),
+                ('Дискэн блок сан',[('Том блок сан үүсгэх…',self.disk_create),('Блок сан холбох…',self.disk_attach),('Дискэн IDW үнэлгээ…',self.disk_estimate),('Дискэн Pseudoflow pit…',self.disk_pit),('Дискэн блок засах…',self.disk_edit),('Дискэн өөрчлөлт буцаах',lambda:self.disk_undo(False)),('Дискэн өөрчлөлт сэргээх',lambda:self.disk_undo(True)),('Дискэн блок 3D харах…',self.disk_preview),('Үндсэн 3D-д дискэн блок харуулах…',self.disk_workspace_preview),('Үндсэн 3D-ийн дискэн дүрс арилгах',self.disk_workspace_clear),('Дискэн тонн / металл…',self.disk_totals),('Дискэн блок CSV экспорт…',self.disk_export)]),
                 ('Хяналттай инженерийн загвар',[('Давхарга / хавтгай хагарлын шилжилт…',self.stratigraphy_dialog),('Давхаргаар тусгаарласан IDW үнэлгээ…',self.stratigraphy_estimate_dialog),('Овоолго / дахин таталтын баланс…',self.stockpile_dialog),('Замын хэсэгчилсэн тээвэр…',self.segment_haul_dialog),('Зангилааг бусад шугамд тааруулах…',self.snap_edit_dialog)])]
         for title,commands in groups:
             submenu=menu.addMenu(title)
@@ -187,6 +187,30 @@ class FoundationTools:
         title = label("Дискэн блок 3D", "Disk model 3D") + " · " + Path(path).name
         self.launch_task(label("Дискэн 3D дүрсэлж байна…", "Loading disk 3D preview…"),
                          work,lambda payload:LargePreviewFactory.show(self,payload,title))
+
+    def disk_workspace_preview(self):
+        """Display a read-only bounded snapshot alongside the project geology."""
+        from .disk_model import DiskModel
+        from .i18n import language
+        path = self.disk_path()
+        if not path:
+            return
+        en = language() == 'en'
+        title = ('Disk snapshot · non-pickable, grey = NULL' if en else
+                 'Дискэн түүвэр · сонгохгүй, саарал = NULL')
+        hidden = ('Hidden while section/cutaway/clipping is active' if en else
+                  'Огтлол / тасалж харах / clipping идэвхтэй тул нуусан')
+        def work(cancel):
+            with DiskModel(path) as store:
+                return store.preview(maximum=100000, cancel=cancel)
+        def apply(payload):
+            self.scene.show_disk_overlay(payload, title + ' · ' + Path(path).name, hidden)
+        self.launch_task(('Loading disk layer…' if en else 'Дискэн давхарга уншиж байна…'), work, apply)
+
+    def disk_workspace_clear(self):
+        if self._engineering_tasks:
+            raise ValueError('Finish or cancel the current operation first')
+        self.scene.clear_disk_overlay()
 
     def disk_export(self):
         from .disk_model import DiskModel
