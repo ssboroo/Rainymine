@@ -103,6 +103,9 @@ class RenderTools:
         def show():
             style=self.vtk.GetInteractorStyle()
             if style and style.GetState()!=0:return
+            overlay=getattr(self.scene,'disk_overlay',None)
+            if overlay is not None and overlay.interaction_mode is not None:
+                QToolTip.hideText();return
             if self.computing or self._engineering_tasks or self.measure_mode:return
             x,y=self.vtk.GetEventPosition();picker=vtk.vtkCellPicker();picker.SetTolerance(.006)
             if not picker.Pick(x,y,0,self.scene.renderer):QToolTip.hideText();return
