@@ -125,3 +125,36 @@ python -m unittest discover -s tests -p "test_reference_pairing.py" -v
 - Disk-only picking/measure mode, original ID/XYZ/size/grade/NULL, block highlight, two-centre 3D distance/ΔZ, camera near/far, no fallthrough/mixed ordinary measurement. Огтлол/cutaway/clip/scene rebuild-д pending хэмжилт арилна. Өгөгдөл/төслийн файл өөрчлөхгүй.
 - [5 шинэ regression](../tests/test_disk_workspace_pick.py), 5 өмнөх overlay, 6 preview, нийт 16/16 локал тэнцсэн. 1 сая synthetic блокийн 99,452 түүвэр, 20/20 analytic source ID, 28.74 ms median / 52.39 ms p95; render/GPU FPS биш. [Дэлгэрэнгүй заавар ба хамаарал](DISK_PREVIEW_3D.mn.md). VTK 9.3.1 BSD-3-Clause, нэмэлт dependency/лицензийн өөрчлөлтгүй.
 - F24/P01 бүрэн хаагдаагүй (LOD, clip, live refresh, physical Windows/GPU). Функциональ 17/30 = 56.7%, production 1/14 = 7.1%; 80%-иас давахад 8 бүрэн багц нэмж хэрэгтэй. 2027-01-23 зорилтын эрсдэл: D03-ийн физик диск/power-loss ба linked backup, P01-ийн physical performance, хараат бус бодит орд, signing зэрэг gate нээлттэй; одоогийн 16/16 локал үр дүнгээр хугацаанд 100% дуусна гэж батлахгүй.
+
+
+## 2026-12-29 · F24/P01 үндсэн 3D camera LOD
+
+- PR [#40](https://github.com/ssboroo/Rainymine/pull/40) exact head
+  5f9a91d-ийн [Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52301141994)
+  ба [өмнөх main CI](https://github.com/ssboroo/Rainymine/actions/runs/52299945628)
+  амжилттай, conflict/шийдээгүй review байхгүй тул
+  [main 4c0bf72](https://github.com/ssboroo/Rainymine/commit/4c0bf7208d6c519ae0b94f0fe97e5bd2f27b7533)-д
+  PR merge хийв. [Post-merge Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52421747441)
+  шинэ ээлж эхлэхэд ажиллаж байсан; дахин шалгана. Draft #27 нэгтгээгүй.
+- Үндсэн 3D read-only disk overlay-д VTK camera drag/release event, cached
+  ≤25,000 motion glyph, амарсан үед full sample, source bounds ба
+  HUD, mapper-тэй ижил ID/grade/size/XYZ picking нэмэв. Source болон project
+  файл өөрчлөгдөхгүй. [5 шинэ LOD regression](../tests/test_disk_workspace_lod.py),
+  10 өмнөх main overlay/pick, 6 preview = **21/21** локал тэнцсэн.
+  1 сая synthetic SQLite: 99,452 → 25,000 (74.9% glyph reduction),
+  GPU/FPS биш. [Дэлгэрэнгүй benchmark ба лиценз](DISK_PREVIEW_3D.mn.md).
+- Одоо байгаа VTK 9.3.1 (BSD-3-Clause) дахин ашигласан, шинэ dependency,
+  лицензийн өөрчлөлтгүй. F24/P01 хэсэгчилсэн, clip/live refresh ба физик
+  Windows/GPU шалгалт үлдсэн. Функциональ 17/30 = 56.7%, production
+  1/14 = 7.1%; хоёр босго тусдаа.
+- **Долоо хоногийн зорилтын хяналт (12-23–12-29):** #32 recovery UI
+  regression болон 50,000 блокийн synthetic save/load/history regression
+  шийдсэн; зэрэг process-ийн recovery lock, snapshot хамгаалалт ажилласан.
+  Харин D03-ийн бодит disk-full/power-loss болон .rmdb linked backup,
+  P01-ийн 10–50 сая блок физик FPS/RAM/GPU, W01/R01 ба бодит ордын хараат бус
+  acceptance нээлттэй. Эхний 7 хоногийн бүх production evidence бүрдээгүй,
+  2027-01-23-д 100% амжих баталгаа байхгүй. Дараагийн ээлж F06 linked DB
+  backup/recovery integrity, дараа нь F24 clipping/live refresh, F08/F09/F12
+  болон уурхайн төлөвлөлтийн functional gap; Windows/GPU hardware,
+  зөвшөөрөлтэй бодит dataset, qualified sign-off, owner signing/license-г
+  эзэмшигчтэй зэрэг эхлүүлнэ.
