@@ -158,3 +158,26 @@ python -m unittest discover -s tests -p "test_reference_pairing.py" -v
   болон уурхайн төлөвлөлтийн functional gap; Windows/GPU hardware,
   зөвшөөрөлтэй бодит dataset, qualified sign-off, owner signing/license-г
   эзэмшигчтэй зэрэг эхлүүлнэ.
+
+
+
+## 2026-12-29 · #41 Windows CI гацалтын засвар
+
+- Main 4c0bf72 [Windows CI 52421747441](https://github.com/ssboroo/Rainymine/actions/runs/52421747441)
+  амжилттай. [#41 Windows CI 52422472545](https://github.com/ssboroo/Rainymine/actions/runs/52422472545)
+  хоёр удаа ижил test дараалалд cancelled (3 LOD test OK, rotated
+  test-д үр дүнгүй). Native VTK 9.3.1 random sampler-ийг өмнөх
+  deterministic interval sampler + VTK point attribute copy-оор
+  сольсон. [Шалтгааны сэжиг, эх сурвалж, benchmark](DISK_PREVIEW_3D.mn.md).
+  VTK/NumPy pin, лиценз, secret өөрчлөхгүй.
+- **23/23** локал regression, шинээр 2 тест: deterministic 16 удаагийн
+  100k→25k sample, ID/size/grade/NULL, coordinate/vertex/ownership,
+  edge budget. 1M synthetic, 50 sample build median 6.812 ms,
+  p95 11.734 ms, quick_check OK. Windows шинэ head CI шаардлагатай.
+- [#42 linked backup](https://github.com/ssboroo/Rainymine/pull/42)-ийн
+  [Windows CI 52470468302](https://github.com/ssboroo/Rainymine/actions/runs/52470468302)
+  амжилттай боловч #41-ийн дараа дарааллаар нэгтгэнэ; main ба PR head
+  checks-ийг нэгтгэх бүрд дахин шалгана. Draft #27 хэвээр.
+- F24/P01 ба F06/D03 partial; функциональ 17/30 = 56.7%, production
+  1/14 = 7.1%, тоо өөрчлөгдөөгүй. Physical Windows/GPU, clip/live refresh,
+  автомат .rmdb backup, бодит ордын хяналт, signing үлдсэн.
