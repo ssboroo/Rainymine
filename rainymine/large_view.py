@@ -145,6 +145,9 @@ def interaction_lod(poly,maximum=25000):
     return mask
 
 
+DISK_MOTION_LIMIT = 25000
+
+
 class DiskWorkspaceOverlay:
     """One bounded, read-only disk snapshot in the existing scene coordinates.
 
@@ -158,7 +161,32 @@ class DiskWorkspaceOverlay:
             raise ValueError('Expected 1–100000 sampled disk blocks')
         self.poly, self.origin = preview_polydata(payload)
         self.mapper = preview_mapper(self.poly, payload)
-        self.payload = payload
+        self.payload = self.active_payload = payload
+        self.motion = False
+        self.motion_filter = None
+        self.motion_payload = None
+        # Reuse VTK's bounded mask, including size, value, source ID and
+        # orientation arrays. Cache it once; never read SQLite on a mouse move.
+        if self.poly.GetNumberOfPoints() > DISK_MOTION_LIMIT:
+            from vtk.util.numpy_support import vtk_to_numpy
+            self.motion_filter = interaction_lod(self.poly, DISK_MOTION_LIMIT)
+            selected = vtk_to_numpy(
+                self.motion_filter.GetOutput().GetPointData().GetArray('source_index'))
+            # Map output IDs to source rows, not to reduced VTK row numbers.
+            ids = np.asarray(payload['source_index'], dtype=np.int64)
+            order = np.argsort(ids)
+            if np.any(np.diff(ids[order]) == 0):
+                raise ValueError('Disk snapshot source IDs must be unique')
+            indices = np.searchsorted(ids, selected, sorter=order)
+            if (not 1 <= len(selected) <= DISK_MOTION_LIMIT
+                    or np.any(indices >= len(ids))):
+                raise ValueError('Invalid disk motion sample')
+            rows = order[indices]
+            if not np.array_equal(ids[rows], selected):
+                raise ValueError('Invalid disk motion source IDs')
+            self.motion_payload = {**payload, **{
+                key: np.asarray(payload[key])[rows]
+                for key in ('xyz', 'sizes', 'grade', 'source_index')}}
         self.scene_origin = np.asarray(scene_origin, dtype=float).copy()
         self.interaction_mode = None
         self.mode_note = ''
@@ -200,6 +228,7 @@ class DiskWorkspaceOverlay:
         self.note.GetTextProperty().SetFontSize(12)
         readable_text(self.note.GetTextProperty())
         self.note.PickableOff()
+        self.name = name
         self.summary = (f"{name} · {len(payload['xyz']):,} / {payload['source_points']:,}"
                         f" · {payload.get('sampling', 'sample')}")
         self.hidden_note = hidden_note
@@ -224,6 +253,8 @@ class DiskWorkspaceOverlay:
         self.ruler_actor.GetProperty().SetLineWidth(3)
         self.ruler_actor.PickableOff()
         self.ruler_actor.VisibilityOff()
+        # Fit uses the original full-sample or source extent even during LOD.
+        self.full_bounds = tuple((self.outline if self.outline is not None else self.actor).GetBounds())
         self.set_visible(True)
 
     def attach(self, renderer):
@@ -236,6 +267,7 @@ class DiskWorkspaceOverlay:
         renderer.AddActor(self.ruler_actor)
 
     def detach(self, renderer):
+        self.set_motion(False)
         renderer.RemoveActor(self.actor)
         if self.outline is not None:
             renderer.RemoveActor(self.outline)
@@ -245,6 +277,8 @@ class DiskWorkspaceOverlay:
         renderer.RemoveActor(self.ruler_actor)
 
     def set_visible(self, visible):
+        if not visible:
+            self.set_motion(False)
         self.actor.SetVisibility(visible)
         if self.outline is not None:
             self.outline.SetVisibility(visible)
@@ -255,8 +289,25 @@ class DiskWorkspaceOverlay:
             self.set_interaction_mode(None)
         self._update_note()
 
+    def set_motion(self, moving):
+        """Switch mapper and picking data together; return True on a change."""
+        moving = bool(moving and self.motion_filter is not None and self.actor.GetVisibility())
+        if moving == self.motion:
+            return False
+        self.motion = moving
+        self.active_payload = self.motion_payload if moving else self.payload
+        self.mapper.SetInputData(self.motion_filter.GetOutput() if moving else self.poly)
+        self._update_note()
+        return True
+
     def _update_note(self):
         lines = [self.summary]
+        if self.motion:
+            from .i18n import language
+            sampling = self.payload.get('sampling', 'sample')
+            lod = 'Motion LOD' if language() == 'en' else 'Хөдөлгөөний LOD'
+            lines[0] = (f"{self.name} · {len(self.active_payload['xyz']):,} / "
+                        f"{self.payload['source_points']:,} · {sampling} · {lod}")
         if not self.actor.GetVisibility():
             lines.append(self.hidden_note)
         else:
@@ -296,7 +347,7 @@ class DiskWorkspaceOverlay:
             # Convert VTK scene-local coordinates to the source's world metres.
             ray.append(point[:3]/point[3] + self.scene_origin)
         direction = ray[1]-ray[0]
-        hit = pick_blocks_ray(ray[0], direction, self.payload,
+        hit = pick_blocks_ray(ray[0], direction, self.active_payload,
                               max_distance=np.linalg.norm(direction))
         if hit is None:
             # A deliberate miss never selects an unsampled/hidden block.
@@ -305,9 +356,9 @@ class DiskWorkspaceOverlay:
         from .spatial import search_basis
         import vtk
         pos = hit['position']
-        centre = np.asarray(self.payload['xyz'][pos], dtype=float)
-        size = np.asarray(self.payload['sizes'][pos], dtype=float)
-        value = float(self.payload['grade'][pos])
+        centre = np.asarray(self.active_payload['xyz'][pos], dtype=float)
+        size = np.asarray(self.active_payload['sizes'][pos], dtype=float)
+        value = float(self.active_payload['grade'][pos])
         transform = vtk.vtkMatrix4x4()
         basis = search_basis(*self.payload.get('grid_angles',[90,0,0]))
         for i in range(3):
@@ -338,7 +389,7 @@ class DiskWorkspaceOverlay:
     def bounds(self):
         if not self.actor.GetVisibility():
             return None
-        return (self.outline if self.outline is not None else self.actor).GetBounds()
+        return self.full_bounds
 
 
 class LargePreviewFactory:
