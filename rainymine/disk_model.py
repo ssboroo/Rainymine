@@ -74,10 +74,14 @@ def regular_preview_ids(counts, maximum):
 
 
 class DiskModel:
-    def __init__(self,path):
+    def __init__(self,path,*,read_only=False):
         self.path=Path(path)
         if not self.path.is_file():raise ValueError('Block store does not exist')
-        self.db=sqlite3.connect(self.path)
+        # A backup reader must neither create a missing store in a path race
+        # nor open it for writes. Do not use immutable=1: committed WAL pages
+        # are part of the database and must remain visible to this reader.
+        self.db=(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True)
+                 if read_only else sqlite3.connect(self.path))
         try:
             if self.db.execute('PRAGMA application_id').fetchone()[0]!=0x524d4442:raise ValueError('Not a RAINYMINE block store')
             row=self.db.execute('SELECT value FROM metadata WHERE key="model"').fetchone()
