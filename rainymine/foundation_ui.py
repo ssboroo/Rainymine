@@ -19,7 +19,7 @@ class FoundationTools:
 
     def build_foundation_menu(self,menu):
         groups=[('Төслийн багц',[('Төслийн бүрэн багц хадгалах…',self.project_pack_export),('Төслийн багц сэргээх…',self.project_pack_import)]),('Ажлын урсгал', [('Импорт → QA/QC → Үнэлгээ → Экспорт…',self.workflow_dialog)]),
-                ('Дискэн блок сан',[('Том блок сан үүсгэх…',self.disk_create),('Блок сан холбох…',self.disk_attach),('Дискэн IDW үнэлгээ…',self.disk_estimate),('Дискэн Pseudoflow pit…',self.disk_pit),('Дискэн блок засах…',self.disk_edit),('Дискэн өөрчлөлт буцаах',lambda:self.disk_undo(False)),('Дискэн өөрчлөлт сэргээх',lambda:self.disk_undo(True)),('Дискэн блок 3D харах…',self.disk_preview),('Үндсэн 3D-д дискэн блок харуулах…',self.disk_workspace_preview),('Үндсэн 3D-ийн дискэн дүрс арилгах',self.disk_workspace_clear),('Дискэн тонн / металл…',self.disk_totals),('Дискэн блок CSV экспорт…',self.disk_export)]),
+                ('Дискэн блок сан',[('Том блок сан үүсгэх…',self.disk_create),('Блок сан холбох…',self.disk_attach),('Дискэн IDW үнэлгээ…',self.disk_estimate),('Дискэн Pseudoflow pit…',self.disk_pit),('Дискэн блок засах…',self.disk_edit),('Дискэн өөрчлөлт буцаах',lambda:self.disk_undo(False)),('Дискэн өөрчлөлт сэргээх',lambda:self.disk_undo(True)),('Дискэн блок 3D харах…',self.disk_preview),('Үндсэн 3D-д дискэн блок харуулах…',self.disk_workspace_preview),('Үндсэн 3D-д дискэн блок сонгох',lambda:self.disk_workspace_interaction('inspect')),('Дискэн блокийн төв хооронд хэмжих',lambda:self.disk_workspace_interaction('measure')),('Үндсэн 3D-ийн дискэн дүрс арилгах',self.disk_workspace_clear),('Дискэн тонн / металл…',self.disk_totals),('Дискэн блок CSV экспорт…',self.disk_export)]),
                 ('Хяналттай инженерийн загвар',[('Давхарга / хавтгай хагарлын шилжилт…',self.stratigraphy_dialog),('Давхаргаар тусгаарласан IDW үнэлгээ…',self.stratigraphy_estimate_dialog),('Овоолго / дахин таталтын баланс…',self.stockpile_dialog),('Замын хэсэгчилсэн тээвэр…',self.segment_haul_dialog),('Зангилааг бусад шугамд тааруулах…',self.snap_edit_dialog)])]
         for title,commands in groups:
             submenu=menu.addMenu(title)
@@ -196,8 +196,8 @@ class FoundationTools:
         if not path:
             return
         en = language() == 'en'
-        title = ('Disk snapshot · non-pickable, grey = NULL' if en else
-                 'Дискэн түүвэр · сонгохгүй, саарал = NULL')
+        title = ('Disk snapshot · grey = NULL' if en else
+                 'Дискэн түүвэр · саарал = NULL')
         hidden = ('Hidden while section/cutaway/clipping is active' if en else
                   'Огтлол / тасалж харах / clipping идэвхтэй тул нуусан')
         def work(cancel):
@@ -206,6 +206,70 @@ class FoundationTools:
         def apply(payload):
             self.scene.show_disk_overlay(payload, title + ' · ' + Path(path).name, hidden)
         self.launch_task(('Loading disk layer…' if en else 'Дискэн давхарга уншиж байна…'), work, apply)
+
+    def disk_workspace_interaction(self, mode):
+        """Toggle an explicit disk-only mode; ordinary scene picks remain separate."""
+        from .i18n import language
+        overlay = self.scene.disk_overlay
+        en = language() == 'en'
+        if overlay is None or not overlay.actor.GetVisibility():
+            raise ValueError('Show an unclipped disk snapshot first' if en else
+                             'Эхлээд огтлолгүй дискэн түүвэр харуулна уу.')
+        target = None if overlay.interaction_mode == mode else mode
+        notes = {
+            'inspect': ('Disk-only ray selection · repeat command to exit' if en else
+                        'Зөвхөн дискэн блок сонгоно · дахин дарж горимоос гарна'),
+            'measure': ('Disk-only centre measurement · repeat command to exit' if en else
+                        'Дискэн блокийн төв хэмжинэ · дахин дарж горимоос гарна'),
+        }
+        if target is not None:
+            self.measure.setChecked(False)
+        overlay.set_interaction_mode(target, notes.get(target, ''))
+        # Do not let a half-completed ordinary geometry measurement cross
+        # into a disk-only measurement or resume with a stale first point.
+        self.pick_points = []
+        self.scene.window.Render()
+
+    def disk_workspace_exit_interaction(self):
+        overlay = getattr(getattr(self,'scene',None),'disk_overlay',None)
+        if overlay is not None and overlay.interaction_mode is not None:
+            overlay.set_interaction_mode(None)
+            self.scene.window.Render()
+
+    def disk_workspace_click(self):
+        from .i18n import language
+        overlay = self.scene.disk_overlay
+        if overlay is None or overlay.interaction_mode is None or not overlay.actor.GetVisibility():
+            return False
+        x,y = self.vtk.GetEventPosition()
+        en = language() == 'en'
+        try:
+            result = overlay.pick_display(self.scene.renderer,x,y)
+        except ValueError as exc:
+            overlay.set_result_note(str(exc))
+            self.scene.window.Render()
+            return True
+        if result is None:
+            note = 'No sampled block hit' if en else 'Түүврийн блок таарсангүй'
+            if overlay.measure_anchor is not None:
+                note += (' · first centre retained' if en else ' · эхний төв хадгалагдсан')
+        else:
+            grade = 'NULL' if result['grade'] is None else f"{result['grade']:.6g}"
+            centre = '  '.join(f"{key} {value:,.3f}" for key,value in zip('XYZ',result['centre']))
+            size = ' × '.join(f"{v:g}" for v in result['size'])
+            note = (f"ID {result['source_index']}  |  {grade} {result['grade_unit']}"
+                    f"  |  {size} m\n{centre}")
+            if result.get('awaiting_second'):
+                note += '\n' + ('Pick the second centre' if en else 'Хоёр дахь төвийг сонгоно уу')
+            if 'measurement' in result:
+                m = result['measurement']
+                note += (f"\n{m['from_id']} → {m['to_id']}  |  3D {m['distance']:,.3f} m"
+                         f"  |  ΔZ {m['delta_z']:+,.3f} m")
+        overlay.set_result_note(note)
+        self.scene.window.Render()
+        # A disk-only miss is also handled; never fall through to a different
+        # geometry actor or to the in-memory block table.
+        return True
 
     def disk_workspace_clear(self):
         if self._engineering_tasks:
