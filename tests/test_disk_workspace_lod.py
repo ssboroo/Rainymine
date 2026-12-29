@@ -1,8 +1,10 @@
 """Main workspace camera LOD on actual SQLite blocks, without an OpenGL context."""
+import faulthandler
 import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import vtk
@@ -10,7 +12,8 @@ from vtk.util.numpy_support import vtk_to_numpy
 
 from rainymine.core import Project
 from rainymine.disk_model import DiskModel
-from rainymine.large_view import DISK_MOTION_LIMIT, DiskWorkspaceOverlay
+from rainymine.large_view import (DISK_MOTION_LIMIT, DiskWorkspaceOverlay,
+                                  interaction_lod, preview_polydata)
 from rainymine.scene import Scene
 
 
@@ -48,6 +51,10 @@ class DiskWorkspaceLodTests(unittest.TestCase):
         cls.digest = hashlib.sha256(cls.path.read_bytes()).hexdigest()
 
     def setUp(self):
+        # Capture the Python call stack on a native CI stall instead of
+        # waiting silently for the workflow-wide timeout. No test is skipped.
+        faulthandler.dump_traceback_later(90)
+        self.addCleanup(faulthandler.cancel_dump_traceback_later)
         self.project = Project(crs_code='EPSG:32648')
         self.scene = Scene(NoRenderWindow())
         self.scene.load(self.project)
@@ -180,6 +187,73 @@ class DiskWorkspaceLodTests(unittest.TestCase):
         self.assertEqual(layer.bounds(), bounds)
         layer.set_motion(False)
         self.assertEqual(layer.bounds(), bounds)
+
+
+class InteractionLodSamplingTests(unittest.TestCase):
+    def test_repeated_100k_samples_are_deterministic_owned_and_exact(self):
+        count = 100000
+        row = np.arange(count, dtype=np.int64)
+        payload = dict(kind='blocks', xyz=np.column_stack((500000.+row%400,
+                       5300000.+row//400, 1000.+row%3)),
+                       sizes=np.column_stack((1.+row%3, 2.+row%5, 3.+row%7)),
+                       source_index=2*row[::-1]+17,
+                       grade=np.where(row%2==0, row*.01, np.nan))
+        poly, _ = preview_polydata(payload)
+        # Any call to the native random filter is a regression, not a fallback.
+        with patch.object(vtk, 'vtkMaskPoints', side_effect=AssertionError('native random sampler')):
+            expected = None
+            for _ in range(16):
+                out = interaction_lod(poly, DISK_MOTION_LIMIT).GetOutput()
+                ids = vtk_to_numpy(out.GetPointData().GetArray('source_index')).copy()
+                self.assertEqual(out.GetNumberOfPoints(), DISK_MOTION_LIMIT)
+                self.assertEqual(out.GetNumberOfVerts(), DISK_MOTION_LIMIT)
+                self.assertEqual(len(np.unique(ids)), DISK_MOTION_LIMIT)
+                rows = count-1-(ids-17)//2
+                self.assertEqual((int(rows[0]), int(rows[-1])), (0, count-1))
+                interval = np.arange(DISK_MOTION_LIMIT, dtype=np.int64)
+                self.assertTrue(np.all(rows>=interval*count//DISK_MOTION_LIMIT))
+                self.assertTrue(np.all(rows<(interval+1)*count//DISK_MOTION_LIMIT))
+                if expected is None:
+                    expected = ids
+                else:
+                    np.testing.assert_array_equal(ids, expected)
+                np.testing.assert_array_equal(vtk_to_numpy(out.GetPoints().GetData()),
+                                              vtk_to_numpy(poly.GetPoints().GetData())[rows])
+                np.testing.assert_array_equal(vtk_to_numpy(out.GetPointData().GetArray('size')),
+                                              vtk_to_numpy(poly.GetPointData().GetArray('size'))[rows])
+                np.testing.assert_allclose(vtk_to_numpy(out.GetPointData().GetScalars()),
+                                           vtk_to_numpy(poly.GetPointData().GetScalars())[rows],
+                                           equal_nan=True)
+            # The reduced VTK data owns its arrays: modifying the source
+            # after sampling cannot change already-displayed ID/scalar data.
+            poly.GetPointData().GetScalars().SetTuple1(0, 123456.)
+            poly.GetPointData().GetArray('source_index').SetTuple1(0, 999.)
+            self.assertEqual(out.GetPointData().GetScalars().GetTuple1(0), 0.)
+            self.assertEqual(int(out.GetPointData().GetArray('source_index').GetTuple1(0)),
+                             int(expected[0]))
+
+    def test_small_full_and_empty_point_cloud_budgets(self):
+        count = 17
+        row = np.arange(count, dtype=np.int64)
+        poly, _ = preview_polydata(dict(kind='points', xyz=np.column_stack((row,row*2,row*3)),
+                                  source_index=row+100, intensity=row*.5))
+        for budget in (1, 5, count, count+1):
+            with self.subTest(budget=budget):
+                sample = interaction_lod(poly, budget).GetOutput()
+                ids = vtk_to_numpy(sample.GetPointData().GetArray('source_index'))
+                self.assertEqual(len(ids), min(budget,count))
+                self.assertEqual(sample.GetNumberOfVerts(), min(budget,count))
+                self.assertEqual(len(np.unique(ids)), len(ids))
+                np.testing.assert_array_equal(vtk_to_numpy(sample.GetPointData().GetScalars()),
+                                              (ids-100)*.5)
+                if budget>=count:
+                    np.testing.assert_array_equal(ids, row+100)
+        empty = interaction_lod(vtk.vtkPolyData(), 5).GetOutput()
+        self.assertEqual(empty.GetNumberOfPoints(), 0)
+        self.assertEqual(empty.GetNumberOfVerts(), 0)
+        for invalid in (0, -1, 1.5, True):
+            with self.assertRaises(ValueError):
+                interaction_lod(poly, invalid)
 
 
 if __name__ == '__main__':
