@@ -138,11 +138,51 @@ def pick_blocks_ray(ray_origin,ray_direction,payload,max_distance=float('inf')):
 
 
 def interaction_lod(poly,maximum=25000):
-    """Bounded display-only thinning, preserving original IDs and all point arrays."""
+    """Bounded deterministic thinning, with independently owned VTK point data.
+
+    Avoid vtkMaskPoints' RANDOM_SAMPLING on all platforms: VTK 9.3.1
+    uses C rand() and logarithms in a rejection loop. This path can stall,
+    especially on Windows (RAND_MAX=32767). Reuse our disk-preview interval
+    sampler: one real row per disjoint interval, no retry/rejection loop.
+    The output is for display, not a statistical estimator.
+    """
     import vtk
+    from vtk.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy
+    from .disk_model import _interval_preview_ids
     if type(maximum) is not int or maximum<1:raise ValueError('Positive LOD point budget required')
-    mask=vtk.vtkMaskPoints();mask.SetInputData(poly);mask.RandomModeOn();mask.SetRandomModeType(1);mask.SetRandomSeed(1);mask.SetMaximumNumberOfPoints(min(maximum,poly.GetNumberOfPoints()));mask.GenerateVerticesOn();mask.Update()
-    return mask
+    count = poly.GetNumberOfPoints()
+    rows = _interval_preview_ids(count, maximum)
+    # Preserve the original local coordinate frame and dtype; never compute
+    # a second origin or infer IDs from the reduced point indices.
+    coords = (vtk_to_numpy(poly.GetPoints().GetData())[rows] if count else
+              np.empty((0, 3), dtype=np.float32))
+    points = vtk.vtkPoints()
+    points.SetData(numpy_to_vtk(coords, deep=True))
+    output = vtk.vtkPolyData()
+    output.SetPoints(points)
+    source_data = poly.GetPointData()
+    point_data = output.GetPointData()
+    point_data.CopyAllOn()
+    point_data.CopyGlobalIdsOn()
+    point_data.CopyPedigreeIdsOn()
+    point_data.CopyAllocate(source_data, len(rows))
+    ids = vtk.vtkIdList()
+    ids.SetNumberOfIds(len(rows))
+    for i, row in enumerate(rows):
+        ids.SetId(i, int(row))
+    if len(rows):
+        point_data.CopyData(source_data, ids, 0)
+    # Keep one vertex for each reduced point (point-cloud viewer as well as
+    # glyph mapper). Use the same row ordering as the copied attributes.
+    vertices = vtk.vtkCellArray()
+    vertices.SetData(numpy_to_vtkIdTypeArray(np.arange(len(rows)+1, dtype=np.int64), deep=True),
+                     numpy_to_vtkIdTypeArray(np.arange(len(rows), dtype=np.int64), deep=True))
+    output.SetVerts(vertices)
+    # Retain the existing GetOutput() API used by both viewers.
+    producer = vtk.vtkPassThrough()
+    producer.SetInputData(output)
+    producer.Update()
+    return producer
 
 
 DISK_MOTION_LIMIT = 25000
@@ -165,7 +205,7 @@ class DiskWorkspaceOverlay:
         self.motion = False
         self.motion_filter = None
         self.motion_payload = None
-        # Reuse VTK's bounded mask, including size, value, source ID and
+        # Reuse the deterministic bounded sampler, including size, value, source ID and
         # orientation arrays. Cache it once; never read SQLite on a mouse move.
         if self.poly.GetNumberOfPoints() > DISK_MOTION_LIMIT:
             from vtk.util.numpy_support import vtk_to_numpy
