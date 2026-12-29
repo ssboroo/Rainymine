@@ -121,3 +121,41 @@ block model-ийн хүснэгтэд 50 сая блок нэмээгүй, ту�
   [BSD-3-Clause](https://github.com/Kitware/VTK/blob/v9.3.1/Copyright.txt).
   Шинэ dependency эсвэл upstream code хуулсангүй. Төслийн dependency/лиценз
   хувилбар өөрчлөхгүй; бүх түгээлтийн security/license аудит W01-д үлдсэн.
+
+
+
+## 2026-12-29 · Windows LOD гацалтын засвар (#41)
+
+- Ижил head 9abe964-ийн [Windows CI attempt 1](https://github.com/ssboroo/Rainymine/actions/runs/52422472545/attempts/1)
+  болон [attempt 2](https://github.com/ssboroo/Rainymine/actions/runs/52422472545/attempts/2)
+  хоёулаа 45 минутын хязгаарт cancelled. Хоёуланд нь эхний 3 LOD тест OK,
+  дараагийн rotated glyph test-ийн үр дүн гараагүй. Энэ нь skip/pass биш.
+- VTK 9.3.1-ийн [vtkMaskPoints.cxx](https://github.com/Kitware/VTK/blob/v9.3.1/Filters/Core/vtkMaskPoints.cxx)
+  RANDOM_SAMPLING нь C rand()-аас 0 авч болох утгад log() хэрэглэж,
+  нөхцөлт давталт хийдэг. [MSVC rand()](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/rand)
+  RAND_MAX=32767 тул edge case боломж өндөр. Энэ нь эх код ба хоёр
+  давтагдсан CI гацалтад тулгуурласан **сэжиг**, Windows stack trace-аар
+  яг шалтгааныг нотлоогүй.
+- Хоёр 3D viewer-ийн shared LOD-аас native random filter-ийг бүрэн
+  хасаж, Rainymine-ийн өмнөх NumPy interval sampler-ийг дахин ашиглав.
+  Disjoint interval тус бүрээс нэг эх мөр; яг min(budget,count) ширхэг,
+  deterministic, давхардалгүй; rejection loop байхгүй. VTK CopyData-аар
+  source ID (IdType), local coordinate, хэмжээ, scalar/NULL, orientation
+  array, vertex topology-г нэг ижил мөрөөс бие даасан polydata-д хуулна.
+  Камерын bounds, сонголт/хэмжилт, эх файлд өөрчлөлт орохгүй.
+  Энэ нь display sample болохоос нөөцийн статистикийн түүвэр биш.
+- Өмнөх 5 LOD тестийг хэвээр ажиллуулж, 2 regression нэмсэн.
+  100,000 мөр → 25,000, 16 давталтад яг ижил ID/array; native random
+  filter дуудахыг test mock хориглосон. Empty/small/full/tiny budget,
+  point cloud vertex, эх өгөгдлөөс бие даасан хуулбар шалгасан.
+  Test setup-д 90 с Python stack dump оношлогоо (timeout-ыг өсгөхгүй,
+  skip хийхгүй). 17 workspace + 6 spatial preview = **23/23** Linux
+  Python 3.12.16 / NumPy 2.3.5 / VTK 9.3.1 дээр тэнцсэн.
+- 1 сая synthetic SQLite, 99,452 input → 25,000 LOD, 50 давталт
+  deterministic; sample build median 6.812 ms, p95 11.734 ms,
+  process peak RSS 253.4 MiB, SQLite quick_check OK. Энэ бол CPU
+  copy benchmark; GPU FPS/Windows physical 10–50M acceptance биш.
+- VTK 9.3.1 BSD-3-Clause, NumPy [BSD-3-Clause](https://github.com/numpy/numpy/blob/v2.2.6/LICENSE.txt),
+  одоо байгаа pin өөрчлөгдөөгүй, шинэ dependency эсвэл upstream code
+  хуулсангүй. Шинэ head дээр Windows CI дахин ажиллуулна;
+  амжилттай болтол PR нэгтгэхгүй.
