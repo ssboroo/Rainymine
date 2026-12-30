@@ -255,6 +255,19 @@ class Scene:
         self.sync_disk_overlay()
         self.reset()
 
+    def bind_disk_camera_lod(self, style):
+        """Observe actual camera motion, not a button press used for picking."""
+        def moving(obj, event):
+            if self.disk_overlay is not None and self.disk_overlay.set_motion(True):
+                self.window.Render()
+
+        def stopped(obj, event):
+            if self.disk_overlay is not None and self.disk_overlay.set_motion(False):
+                self.window.Render()
+
+        style.AddObserver('InteractionEvent', moving)
+        style.AddObserver('EndInteractionEvent', stopped)
+
     def clear_disk_overlay(self, render=True):
         if self.disk_overlay is not None:
             self.disk_overlay.detach(self.renderer)

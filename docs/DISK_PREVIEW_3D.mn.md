@@ -72,7 +72,7 @@ block model-ийн хүснэгтэд 50 сая блок нэмээгүй, ту�
 **Мэргэжлийн хэрэгсэл → Дискэн блок сан → Үндсэн 3D-д дискэн блок харуулах…** командыг сонгож, өмнө нь холбоотой .rmdb-г сонгоно. Уншилт cancellable worker-д; нэг удаад хамгийн ихдээ 100,000 эх блокийн snapshot үндсэн viewport-д гарна. Тусдаа 3D viewer болон .rmine-ийн жижиг блок хүснэгт өөрчлөгдөхгүй. Эх CRS/агуулгын нэгж төсөлтэй таарах ёстой. Өөр CRS/нэгжийг автоматаар хөрвүүлэхгүй.
 
 - Цооног/mesh-ийн scene origin өөрчлөгдөхгүй. Glyph-ийн local float координат ба double actor offset ашиглаж дэлхийн координатад тааруулна. Харагдацын camera fit-д disk extent орно. Түүвэрлэлтийн төрөл, дүрсэлсэн/эх тоог viewport дээр үзүүлнэ; саарал = NULL. Бүтэн source bounds мэдэгдсэн тохиолдолд л outline харуулна.
-- Энэ нь түр read-only snapshot: үндсэн scene-ийн polygon cell-picker-д ID зохиож өгөхгүйн тулд non-pickable. Эхний хувилбарт эх ID сонгох, төв хооронд хэмжихдээ тусдаа disk preview ашиглаж байсан; үндсэн 3D-ийн шинэ горимыг доор тайлбарлав. Огтлол, cutaway, clipping box идэвхтэй үед overlay нуугдана, шалтгааныг viewport-д бичнэ. Түүврийн cutaway/section буюу live LOD биш. Project/scene rebuild-д overlay арилна; диск өөрчлөгдсөн бол дахин уншина. **Үндсэн 3D-ийн дискэн дүрс арилгах** командаар гар аргаар арилгана. Өгөгдлийн файл, төслийн undo/dirty state-д өөрчлөлт оруулахгүй.
+- Энэ нь түр read-only snapshot: үндсэн scene-ийн polygon cell-picker-д ID зохиож өгөхгүйн тулд non-pickable. Эхний хувилбарт эх ID сонгох, төв хооронд хэмжихдээ тусдаа disk preview ашиглаж байсан; үндсэн 3D-ийн шинэ горимыг доор тайлбарлав. Огтлол, cutaway, clipping box идэвхтэй үед overlay нуугдана, шалтгааныг viewport-д бичнэ. Түүврийн cutaway/section биш; хөдөлгөөний LOD-ийг доор тайлбарлав. Project/scene rebuild-д overlay арилна; диск өөрчлөгдсөн бол дахин уншина. **Үндсэн 3D-ийн дискэн дүрс арилгах** командаар гар аргаар арилгана. Өгөгдлийн файл, төслийн undo/dirty state-д өөрчлөлт оруулахгүй.
 - Linux, Python 3.12.16, VTK 9.3.1, PySide6 Essentials 6.8.3, pyproj 3.7.1: `test_disk_workspace_overlay.py` **5/5**, `test_disk_preview_spatial.py` **6/6**. Шинэ тест нь 200,000 мөрийн SQLite, эх ID/NULL, world coordinates, дөрвөн camera чиглэл өргөн/нарийн viewport, clipping, project/file hash, GUI command callback (worker mock), устгал ба солилтыг шалгана.
 - Тусдаа synthetic 1,000,000 блокийн CPU хэмжилт (100×100×100, 5 м, Linux, render callback mock): 99,452 эх блокийн түүвэр; create 1.777 с; preview + SQLite quick_check 0.634 с; VTK overlay/camera pipeline 0.371 с; нийт process peak RSS 225.2 MiB; quick_check OK. Энэ нь бодит render, FPS, GPU эсвэл 10/50 сая блокийн баталгаа биш.
 - [VTK 9.3 glyph mapper](https://vtk.org/doc/nightly/release/9.3/html/classvtkGlyph3DMapper.html) ашигласан, [BSD-3-Clause](https://github.com/Kitware/VTK/blob/v9.3.1/Copyright.txt). Одоо байгаа dependency-г дахин ашиглав, шинэ багц эсвэл гуравдагч талын код хуулж оруулаагүй. Windows CI болон бодит GPU/ордын хяналт үлдсэн.
@@ -86,3 +86,76 @@ block model-ийн хүснэгтэд 50 сая блок нэмээгүй, ту�
 - 3×3×3 бодит synthetic SQLite тор, 3×4×12 м хэмжээ, original ID 0 ба 26: 3D зай 26 м, ΔZ +24/−24 м; ray max depth, parallel/perspective, NULL/0, highlight/line lifecycle, disk-only UI callback, эх файлын SHA256 болон project equality шалгасан. Linux Python 3.12.16, VTK 9.3.1; шинэ 5/5, өмнөх overlay 5/5, preview 6/6 буюу **16/16** regression тэнцсэн.
 - 1 сая synthetic блок, 99,452 эх түүвэр, 20 projected pick: **20/20 зөв эх ID**, median 28.74 ms, p95 52.39 ms, process peak RSS 235.2 MiB. Зөвхөн CPU ray + selection geometry (render callback mock); бодит GPU FPS, hardware click, 10–50 сая source-ийн интерактив шалгалт биш.
 - [VTK 9.3 vtkRenderer API](https://vtk.org/doc/nightly/release/9.3/html/classvtkRenderer.html), [VTK BSD-3-Clause](https://github.com/Kitware/VTK/blob/v9.3.1/Copyright.txt), өмнөх NumPy analytic ray кодыг дахин ашигласан. Шинэ dependency, хуулсан upstream код, лиценз/secret өөрчлөлтгүй. Дараагийн шат: хөдөлгөөний LOD, зөвхөн тухайн кадрын дүрслэгдсэн ID-г сонгох consistency, clip/live refresh, физик Windows/GPU acceptance.
+
+
+## 2026-12-29 · Үндсэн 3D workspace-ийн хөдөлгөөний LOD
+
+- Үндсэн 3D-ийн read-only .rmdb дүрс 25,000-аас олон түүвэр блоктой бол
+  камерын бодит drag хөдөлгөөнд **≤25,000** эх блокийн дүрсэнд түр шилжинэ.
+  Button press дангаараа LOD солихгүй (click сонголтыг эвдэхгүй).
+  Drag release-д бүрэн түүвэр (≤100,000) сэргээнэ; жижиг түүвэр өөрчлөгдөхгүй.
+  Эх source тоо, тухайн үеийн дүрслэгдсэн тоо, LOD төлөв HUD-д тусдаа харагдана.
+  Discrete wheel zoom-д бүтэн түүвэр хэвээр.
+- VTK mask-ийг snapshot үүсэхэд нэг удаа тооцно. Size, grade/NULL,
+  orientation, original ID хэвээр; mapper ба ray hit нэг ижил ID дэд
+  олонлог хэрэглэнэ. Тухайн LOD-д байхгүй блок дээр click хийвэл таарахгүй.
+  Өмнө сонгосон эх ID-ийн highlight/measurement annotation болон хүлээж буй
+  эхний төв camera navigation дунд хадгалагдана. Camera fit-д бүрэн түүврийн
+  эсвэл source bounds өөрчлөгдөхгүй. Огтлол/нууцлах/clear үед LOD сэргээгдэж,
+  interaction mode хуучин дүрэмтэй адил цэвэрлэгдэнэ.
+- [5 шинэ LOD regression](../tests/test_disk_workspace_lod.py):
+  160,000 synthetic SQLite блок, урвуу эрэмбэтэй source ID, actual VTK
+  trackball style drag/release callback (OpenGL render хийгээгүй),
+  mapper ID/grade/size/world coordinates, орхисон ID-г сонгохгүй байх,
+  rotated glyph array, camera bounds, measurement anchor, hide/clear ба
+  read-only SHA256/project equality. 15 workspace + 6 preview = 21/21 tests
+  локал Linux дээр тэнцсэн. Python 3.12.16, VTK 9.3.1, PySide6 Essentials 6.8.3.
+- 1,000,000 synthetic SQLite блокийн CPU microbenchmark: амарсан түүвэр
+  99,452 → хөдөлгөөнд 25,000 (74.9% **цөөн glyph**, FPS-ийн өсөлт биш).
+  Preview 0.551 с, overlay build 0.455 с, cached on/off pair median
+  0.016 ms / p95 0.040 ms (100 pair, render/driver upload хийгээгүй);
+  process peak RSS 237.2 MiB, SQLite quick_check OK. Энэ нь 10–50 сая
+  блок, бодит GPU render, Windows төхөөрөмжийн FPS баталгаа биш.
+- Одоо байгаа VTK 9.3.1-ийн [vtkMaskPoints](https://vtk.org/doc/nightly/html/classvtkMaskPoints.html)
+  болон vtkInteractorStyleTrackballCamera API ашигласан; VTK
+  [BSD-3-Clause](https://github.com/Kitware/VTK/blob/v9.3.1/Copyright.txt).
+  Шинэ dependency эсвэл upstream code хуулсангүй. Төслийн dependency/лиценз
+  хувилбар өөрчлөхгүй; бүх түгээлтийн security/license аудит W01-д үлдсэн.
+
+
+
+## 2026-12-29 · Windows LOD гацалтын засвар (#41)
+
+- Ижил head 9abe964-ийн [Windows CI attempt 1](https://github.com/ssboroo/Rainymine/actions/runs/52422472545/attempts/1)
+  болон [attempt 2](https://github.com/ssboroo/Rainymine/actions/runs/52422472545/attempts/2)
+  хоёулаа 45 минутын хязгаарт cancelled. Хоёуланд нь эхний 3 LOD тест OK,
+  дараагийн rotated glyph test-ийн үр дүн гараагүй. Энэ нь skip/pass биш.
+- VTK 9.3.1-ийн [vtkMaskPoints.cxx](https://github.com/Kitware/VTK/blob/v9.3.1/Filters/Core/vtkMaskPoints.cxx)
+  RANDOM_SAMPLING нь C rand()-аас 0 авч болох утгад log() хэрэглэж,
+  нөхцөлт давталт хийдэг. [MSVC rand()](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/rand)
+  RAND_MAX=32767 тул edge case боломж өндөр. Энэ нь эх код ба хоёр
+  давтагдсан CI гацалтад тулгуурласан **сэжиг**, Windows stack trace-аар
+  яг шалтгааныг нотлоогүй.
+- Хоёр 3D viewer-ийн shared LOD-аас native random filter-ийг бүрэн
+  хасаж, Rainymine-ийн өмнөх NumPy interval sampler-ийг дахин ашиглав.
+  Disjoint interval тус бүрээс нэг эх мөр; яг min(budget,count) ширхэг,
+  deterministic, давхардалгүй; rejection loop байхгүй. VTK CopyData-аар
+  source ID (IdType), local coordinate, хэмжээ, scalar/NULL, orientation
+  array, vertex topology-г нэг ижил мөрөөс бие даасан polydata-д хуулна.
+  Камерын bounds, сонголт/хэмжилт, эх файлд өөрчлөлт орохгүй.
+  Энэ нь display sample болохоос нөөцийн статистикийн түүвэр биш.
+- Өмнөх 5 LOD тестийг хэвээр ажиллуулж, 2 regression нэмсэн.
+  100,000 мөр → 25,000, 16 давталтад яг ижил ID/array; native random
+  filter дуудахыг test mock хориглосон. Empty/small/full/tiny budget,
+  point cloud vertex, эх өгөгдлөөс бие даасан хуулбар шалгасан.
+  Test setup-д 90 с Python stack dump оношлогоо (timeout-ыг өсгөхгүй,
+  skip хийхгүй). 17 workspace + 6 spatial preview = **23/23** Linux
+  Python 3.12.16 / NumPy 2.3.5 / VTK 9.3.1 дээр тэнцсэн.
+- 1 сая synthetic SQLite, 99,452 input → 25,000 LOD, 50 давталт
+  deterministic; sample build median 6.812 ms, p95 11.734 ms,
+  process peak RSS 253.4 MiB, SQLite quick_check OK. Энэ бол CPU
+  copy benchmark; GPU FPS/Windows physical 10–50M acceptance биш.
+- VTK 9.3.1 BSD-3-Clause, NumPy [BSD-3-Clause](https://github.com/numpy/numpy/blob/v2.2.6/LICENSE.txt),
+  одоо байгаа pin өөрчлөгдөөгүй, шинэ dependency эсвэл upstream code
+  хуулсангүй. Шинэ head дээр Windows CI дахин ажиллуулна;
+  амжилттай болтол PR нэгтгэхгүй.
