@@ -136,6 +136,26 @@ def pick_blocks_ray(ray_origin,ray_direction,payload,max_distance=float('inf')):
             'world_point':(origin+best_distance*direction).tolist()}
 
 
+def _block_sample(payload, rows):
+    """Keep original double-precision centres, IDs and attributes in mapper order."""
+    return {**payload, **{key: np.asarray(payload[key])[rows]
+                          for key in ('xyz', 'sizes', 'grade', 'source_index')}}
+
+
+def _pick_display_block(renderer, x, y, scene_origin, payload):
+    """Intersect only the displayed sample between the near and far planes."""
+    ray = []
+    for depth in (0., 1.):
+        renderer.SetDisplayPoint(x, y, depth)
+        renderer.DisplayToWorld()
+        point = np.asarray(renderer.GetWorldPoint(), dtype=float)
+        if not np.isfinite(point).all() or abs(point[3]) < 1e-15:
+            raise ValueError('Invalid camera picking ray')
+        # Convert VTK scene-local coordinates to the source's world metres.
+        ray.append(point[:3]/point[3] + scene_origin)
+    direction = ray[1]-ray[0]
+    return pick_blocks_ray(ray[0], direction, payload, max_distance=np.linalg.norm(direction))
+
 
 def interaction_lod(poly,maximum=25000):
     """Bounded deterministic thinning, with independently owned VTK point data.
@@ -180,6 +200,8 @@ def interaction_lod(poly,maximum=25000):
     output.SetVerts(vertices)
     # Retain the existing GetOutput() API used by both viewers.
     producer = vtk.vtkPassThrough()
+    # Retain the exact source rows for standalone block inspection and measurement.
+    producer._preview_rows = rows
     producer.SetInputData(output)
     producer.Update()
     return producer
@@ -224,9 +246,7 @@ class DiskWorkspaceOverlay:
             rows = order[indices]
             if not np.array_equal(ids[rows], selected):
                 raise ValueError('Invalid disk motion source IDs')
-            self.motion_payload = {**payload, **{
-                key: np.asarray(payload[key])[rows]
-                for key in ('xyz', 'sizes', 'grade', 'source_index')}}
+            self.motion_payload = _block_sample(payload, rows)
         self.scene_origin = np.asarray(scene_origin, dtype=float).copy()
         self.interaction_mode = None
         self.mode_note = ''
@@ -377,18 +397,7 @@ class DiskWorkspaceOverlay:
             return None
         self.selection_actor.VisibilityOff()
         self.ruler_actor.VisibilityOff()
-        ray = []
-        for depth in (0., 1.):
-            renderer.SetDisplayPoint(x, y, depth)
-            renderer.DisplayToWorld()
-            point = np.asarray(renderer.GetWorldPoint(), dtype=float)
-            if not np.isfinite(point).all() or abs(point[3]) < 1e-15:
-                raise ValueError('Invalid camera picking ray')
-            # Convert VTK scene-local coordinates to the source's world metres.
-            ray.append(point[:3]/point[3] + self.scene_origin)
-        direction = ray[1]-ray[0]
-        hit = pick_blocks_ray(ray[0], direction, self.active_payload,
-                              max_distance=np.linalg.norm(direction))
+        hit = _pick_display_block(renderer, x, y, self.scene_origin, self.active_payload)
         if hit is None:
             # A deliberate miss never selects an unsampled/hidden block.
             # A pending first endpoint remains available for a second hit.
@@ -485,6 +494,9 @@ class LargePreviewFactory:
         widget.AddObserver('StartInteractionEvent',moving);widget.AddObserver('EndInteractionEvent',stopped)
         lod_toggle.toggled.connect(lambda enabled:stopped(None,None) if not enabled else None)
         dialog.lod_pipeline=lod
+        if payload.get('kind') == 'blocks':
+            motion_payload = (_block_sample(payload, lod._preview_rows)
+                              if len(lod._preview_rows) < len(payload['xyz']) else payload)
         note = (label("Саарал = ангилаагүй.", "Grey = unclassified.") if payload.get("categories")
                 else label("Саарал = агуулгагүй.", "Grey = no grade."))
         picked = QLabel(label("Тухайн үеийн хуулбар. Эх индексийг харахын тулд сонгоно уу. ",
@@ -514,29 +526,32 @@ class LargePreviewFactory:
         def select(obj,event):
             x,y=widget.GetEventPosition()
             if payload.get('kind')=='blocks':
-                ray=[]
-                for depth in (0,1):
-                    renderer.SetDisplayPoint(x,y,depth);renderer.DisplayToWorld();value=renderer.GetWorldPoint();ray.append(np.array(value[:3])/value[3]+origin)
-                result=pick_blocks_ray(ray[0],ray[1]-ray[0],payload)
-                if result:
-                    point = np.asarray(payload["xyz"][result["position"]], dtype=float)
-                    value = payload["grade"][result["position"]]
-                    description = payload.get("categories", {}).get(value, f"{value:.6g}" if np.isfinite(value) else "NULL")
-                    text = f"#{result['source_index']}   XYZ {point[0]:,.3f}   {point[1]:,.3f}   {point[2]:,.3f}     {description}"
-                    if measure.isChecked():
-                        if endpoint:
-                            start = endpoint.pop()
-                            delta = point - start
-                            line.SetPoint1(*(start-origin))
-                            line.SetPoint2(*(point-origin))
-                            ruler.VisibilityOn()
-                            text += f"     3D {np.linalg.norm(delta):,.3f} m   ΔZ {delta[2]:+,.3f} m"
-                        else:
-                            endpoint.append(point.copy())
-                            ruler.VisibilityOff()
-                            text += label("    Дараагийн блокийг сонгоно уу", "    Pick next block")
-                        widget.GetRenderWindow().Render()
-                    picked.setText(text)
+                # Inspect exactly the rows currently drawn, including during motion.
+                active = motion_payload if mapper.GetInput() is lod.GetOutput() else payload
+                result = _pick_display_block(renderer, x, y, origin, active)
+                if result is None:
+                    picked.setText(label("Харагдаж буй блок сонгогдсонгүй.",
+                                         "No visible block selected."))
+                    return
+                pos = result['position']
+                point = np.asarray(active["xyz"][pos], dtype=float)
+                value = active["grade"][pos]
+                description = payload.get("categories", {}).get(value, f"{value:.6g}" if np.isfinite(value) else "NULL")
+                text = f"#{result['source_index']}   XYZ {point[0]:,.3f}   {point[1]:,.3f}   {point[2]:,.3f}     {description}"
+                if measure.isChecked():
+                    if endpoint:
+                        start = endpoint.pop()
+                        delta = point - start
+                        line.SetPoint1(*(start-origin))
+                        line.SetPoint2(*(point-origin))
+                        ruler.VisibilityOn()
+                        text += f"     3D {np.linalg.norm(delta):,.3f} m   ΔZ {delta[2]:+,.3f} m"
+                    else:
+                        endpoint.append(point.copy())
+                        ruler.VisibilityOff()
+                        text += label("    Дараагийн блокийг сонгоно уу", "    Pick next block")
+                    widget.GetRenderWindow().Render()
+                picked.setText(text)
                 return
             selector=vtk.vtkHardwareSelector();selector.SetRenderer(renderer);selector.SetArea(x,y,x,y);selector.SetFieldAssociation(vtk.vtkDataObject.FIELD_ASSOCIATION_POINTS);selection=selector.Select()
             if selection and selection.GetNumberOfNodes():

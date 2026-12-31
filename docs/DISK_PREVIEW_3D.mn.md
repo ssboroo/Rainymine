@@ -159,3 +159,55 @@ block model-ийн хүснэгтэд 50 сая блок нэмээгүй, ту�
   одоо байгаа pin өөрчлөгдөөгүй, шинэ dependency эсвэл upstream code
   хуулсангүй. Шинэ head дээр Windows CI дахин ажиллуулна;
   амжилттай болтол PR нэгтгэхгүй.
+
+## 2026-12-30 · Тусдаа 3D цонхонд харагдах блокийг сонгох
+
+[№41](https://github.com/ssboroo/Rainymine/pull/41) нь [Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52527062579)-д тэнцэж
+[main-д орсон](https://github.com/ssboroo/Rainymine/commit/e5e66a6cc7cd802f001bb5cddaa99077077ed70a).
+[Нэгтгэлийн дараах шалгалт](https://github.com/ssboroo/Rainymine/actions/runs/52651248386)-ыг тусад нь хянана.
+
+1. Тусдаа блокийн 3D цонхонд хөдөлгөөний LOD болон хоёр төвийн хэмжилтийг асаана.
+2. Эхний блокийг сонгоно. Камер хөдөлгөх үед хамгийн ойрын блокийг тухайн үед дүрсэлсэн мөрүүдээс хайна. Камерын ойр, хол хоёр хавтгайн гаднах блок сонгогдохгүй.
+3. Хоосон зайд дарахад эхний төвийг хадгална. Дараагийн блокийн эх ID, агуулга, хоёр төвийн 3D зай, тэмдэгтэй ΔZ гарна. Зогсох эсвэл LOD унтраахад анхны түүврээс сонгоно.
+
+[Регресс ба хэмжилт](../tests/test_disk_preview_pick.py) нь 50,001 мөртэй синтетик түүвэр, 64 битийн ID, давхцаж харагдах хоёр блок ашиглана.
+Өмнө нь хөдөлгөөнд хасагдсан урд блокийг давтан сонгож 0 м гарсан. Засварын дараа арын блокийн ID 34359788368, агуулга 6.25, зай 8 м, ΔZ −8 м гарна. Параллель ба перспектив камерын холын хязгаараас цааш дарахад хэмжилт дуусахгүй.
+
+Linux, Python 3.12.16, Qt offscreen (PySide6 6.8.3), VTK 9.3.1, NumPy 2.2.6 дээрх 4 хуучин болон 1 шинэ модулийн 25/25 тест тэнцэв. Доорх командуудыг төслийн үндсэн хавтсаас ажиллуулна.
+
+```sh
+python -m unittest discover -s tests -p "test_disk_preview_*.py"
+python -m unittest discover -s tests -p "test_disk_workspace_*.py"
+python -c "import sys; sys.path.insert(0, 'tests'); from test_disk_preview_pick import benchmark_clicks; benchmark_clicks()"
+```
+
+Нэг удаа халаасны дараах 21 сонголтын медиан хугацаа 50,001 мөр дээр 8.72 мс, 25,000 мөр дээр 3.87 мс байв. Qt callback, VTK координатын хувиргалт, CPU огтлолцол орсон. OpenGL зураглал болон хулганын үйлдлийг орлуулсан. Бодит Windows/GPU дээрх 10–50 сая блокийн FPS, RAM, огтлол ба өгөгдөл шинэчлэлтийн шалгалт үлдсэн. F24/P01 хэсэгчилсэн хэвээр.
+
+[VTK DisplayToWorld](https://vtk.org/doc/nightly/html/classvtkViewport.html) ба төслийн одоогийн хайрцагтай огтлолцох тооцоог дахин ашиглав.
+[VTK 9.3.1](https://pypi.org/project/vtk/9.3.1/) нь Windows x64 CPython 3.12 багцтай.
+[BSD-3-Clause](https://vtk.org/about/#license) лицензийн мэдэгдэл, нөхцөл, баталгааны татгалзлыг түгээлтэд хадгална.
+[VTK 9.7.3](https://vtk.org/download/) гарсан ч энэ засварт хувилбар, хамаарал, файл уншигч өөрчлөөгүй. Шинэ хувилбарын аюулгүй байдал, багцлалт, GPU нийцлийг тусад нь шалгана.
+
+## 2026-12-31 · №43 — 3D тестийн дараа ЭБМЗ тайлан экспортлох
+
+[Windows 52652071733](https://github.com/ssboroo/Rainymine/actions/runs/52652071733/job/162939516770)
+дээр 3D сонголтын хоёр тест тэнцсэн ч дараагийн `test_one_click_runs_real_export_in_background`
+дээр процесс код 1-ээр зогссон. Windows логт native stack байгаагүй.
+Linux offscreen дээр тайлангийн тест дангаар тэнцсэн. Харин хуучин хоёр тестийн араас
+ажиллуулахад Qt event loop руу ороход процесс унасан (SIGSEGV, 139).
+`close()`-ийн дараа эцэг цонх, диалог, шошго гурвуул хүчинтэй үлдэж байсныг шалгав.
+
+[Тестийн цэвэрлэгээ](../tests/test_disk_preview_pick.py) нь диалог, дараа нь эцэг цонхны
+зөвхөн өөрийнх нь DeferredDelete үйл явдлыг GUI thread дээр гүйцэтгэж, native объект
+устсаныг шалгана. Бусад цонхны event, timer-ийг ажиллуулахгүй.
+[Тайлангийн бодит экспорт](../tests/test_ebmz_report.py), түүний шалгалт өөрчлөгдөөгүй.
+
+Төслийн үндсэн хавтсаас хоёр тестийн багцыг нэг процесс дотор ажиллуулна.
+
+```sh
+python -X faulthandler -m unittest -v tests.test_disk_preview_pick tests.test_ebmz_report.ReportTests.test_one_click_runs_real_export_in_background
+```
+
+- №42 орсон [main](https://github.com/ssboroo/Rainymine/commit/56b1e9e82cc40313557a717672bd15b38b24e620) дээр №43-тай хамт Linux offscreen орчинд дээрх дараалал таван удаа дараалан тэнцэв. Дискэн харагдацын 25, тайлангийн 8, нөөцийн 6 тест нийт 39/39 тэнцсэн.
+- Дээрх benchmark-ийг давтахад 50,001 ба 25,000 мөрийн медиан 6.19 ба 2.96 мс. Физик Windows/GPU-ийн хэмжилт болон №43-ын шинэ Windows CI тусдаа шаардлагатай.
+- [Qt-ийн объектын амьдралын мөчлөг](https://doc.qt.io/qt-6/qobject.html#deleteLater), [sendPostedEvents](https://doc.qt.io/qt-6/qcoreapplication.html#sendPostedEvents) ашиглав. Тестийн isValid нь PySide6-Essentials 6.8.3-ын тогтоосон [Shiboken6 6.8.3](https://pypi.org/project/shiboken6/6.8.3/) хамааралд бий (The Qt Company, LGPL-3.0-only эсвэл GPL-2.0-only эсвэл GPL-3.0-only). Шинэ сан, түгээлтийн файл болон лицензийн өөрчлөлт байхгүй.
