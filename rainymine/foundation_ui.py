@@ -158,6 +158,7 @@ class FoundationTools:
             parse=lambda key:float(settings[key]) if settings[key].strip() else None
             with DiskModel(path) as store:store.edit(int(settings['Block ID']),parse('Grade (blank=NULL)'),parse('Density (blank=NULL)'),settings['Domain (blank=NULL)'] or None)
             self.statusBar().showMessage('Дискэн өөрчлөлт хадгалагдлаа. Дискэн Undo ашиглаж болно.')
+            self._refresh_disk_layer(path)
 
     def disk_undo(self,redo=False):
         from .disk_model import DiskModel
@@ -165,6 +166,36 @@ class FoundationTools:
         if path:
             with DiskModel(path) as store:changed=store.undo(redo)
             self.statusBar().showMessage('Өөрчлөлт сэргээгдлээ.' if changed else 'Хадгалсан түүх алга.')
+            if changed:
+                self._refresh_disk_layer(path)
+
+    def _refresh_disk_layer(self, path):
+        """Invalidate the matching layer only after a successful disk commit."""
+        from .disk_model import DiskModel
+        from .i18n import language
+        scene = self.scene
+        layer = scene.disk_overlay
+        if layer is None or layer.payload.get('store_path') != Path(path).resolve():
+            return
+        snapshot, name, hidden = layer.payload, layer.name, layer.hidden_note
+        scene.clear_disk_overlay(render=False)
+        scene.window.Render()
+        en = language() == 'en'
+        if self.computing or self._engineering_tasks:
+            self.statusBar().showMessage('Saved. Reopen the disk layer after the calculation.'
+                                         if en else 'Хадгаллаа. Тооцооны дараа дискэн давхаргыг дахин нээнэ үү.')
+            return
+
+        def work(cancel):
+            with DiskModel(snapshot['store_path'], read_only=True) as store:
+                return store.refresh_preview_grades(snapshot, cancel)
+
+        def apply(payload):
+            if self.scene is scene and scene.disk_overlay is None:
+                scene.show_disk_overlay(payload, name, hidden, reset_camera=False)
+
+        self.launch_task('Saved. Refreshing disk layer…' if en else
+                         'Хадгаллаа. Дискэн давхаргыг шинэчилж байна…', work, apply)
 
     def disk_totals(self):
         from .disk_model import DiskModel
@@ -201,8 +232,10 @@ class FoundationTools:
         hidden = ('Hidden while section/cutaway/clipping is active' if en else
                   'Огтлол / тасалж харах / clipping идэвхтэй тул нуусан')
         def work(cancel):
-            with DiskModel(path) as store:
-                return store.preview(maximum=100000, cancel=cancel)
+            with DiskModel(path, read_only=True) as store:
+                payload = store.preview(maximum=100000, cancel=cancel)
+                payload['store_path'] = store.path.resolve()
+                return payload
         def apply(payload):
             self.scene.show_disk_overlay(payload, title + ' · ' + Path(path).name, hidden)
         self.launch_task(('Loading disk layer…' if en else 'Дискэн давхарга уншиж байна…'), work, apply)

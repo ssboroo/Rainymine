@@ -309,6 +309,42 @@ class DiskModel:
                 payload['source_bounds']=np.column_stack((lower,upper)).ravel().tolist()
         return payload
 
+    def refresh_preview_grades(self, preview, cancel=None):
+        """Refresh a workspace sample by primary key, never scan the whole store."""
+        ids = np.asarray(preview['source_index'])
+        if (not 1 <= len(ids) <= 100000 or np.any(ids[1:] <= ids[:-1])
+                or self.meta['crs'] != preview['crs']
+                or self.meta['grade_unit'] != preview['grade_unit']):
+            raise ValueError('Incompatible disk snapshot')
+        if self.db.in_transaction:
+            raise ValueError('Refresh requires a fresh read transaction')
+        grades = np.empty(len(ids), dtype=float)
+        self.db.execute('BEGIN')
+        try:
+            if self.db.execute('SELECT max(id) FROM blocks').fetchone()[0] != preview['source_points'] - 1:
+                raise ValueError('Block store extent changed, reopen the disk layer')
+            for start in range(0, len(ids), 900):
+                if cancel and cancel():
+                    raise RuntimeError('Disk refresh cancelled')
+                batch = ids[start:start + 900].tolist()
+                rows = self.db.execute(
+                    'SELECT id,x,y,z,dx,dy,dz,grade FROM blocks WHERE id IN ('
+                    + ','.join('?' for _ in batch) + ') ORDER BY id', batch).fetchall()
+                end = start + len(batch)
+                if ([r[0] for r in rows] != batch
+                        or not np.array_equal([r[1:4] for r in rows], preview['xyz'][start:end])
+                        or not np.array_equal([r[4:7] for r in rows], preview['sizes'][start:end])):
+                    raise ValueError('Sample geometry changed, reopen the disk layer')
+                grades[start:end] = [np.nan if r[7] is None else r[7] for r in rows]
+            if cancel and cancel():
+                raise RuntimeError('Disk refresh cancelled')
+        finally:
+            self.db.rollback()
+        result = dict(preview, grade=grades)
+        # Unsampled rows may also have changed. Do not publish an old global count.
+        result.pop('unestimated_source_blocks', None)
+        return result
+
     def export_csv(self,path,cancel=None):
         path=Path(path);fd,temp=tempfile.mkstemp(dir=path.parent,prefix='.rainymine-export-')
         try:
