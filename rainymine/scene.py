@@ -236,7 +236,7 @@ class Scene:
         from .render_controls import clip_actor
         clip_actor(self,actor);self.renderer.AddActor(actor);self.block_highlight=actor;self.window.Render();return len(selected)
 
-    def show_disk_overlay(self, payload, name, hidden_note):
+    def show_disk_overlay(self, payload, name, hidden_note, *, reset_camera=True):
         from pyproj import CRS
         from .large_view import DiskWorkspaceOverlay
         if self.project is None or not self.project.crs_code:
@@ -253,7 +253,10 @@ class Scene:
         overlay.attach(self.renderer)
         self.disk_overlay = overlay
         self.sync_disk_overlay()
-        self.reset()
+        if reset_camera:
+            self.reset()
+        else:
+            self.window.Render()
 
     def bind_disk_camera_lod(self, style):
         """Observe actual camera motion, not a button press used for picking."""
