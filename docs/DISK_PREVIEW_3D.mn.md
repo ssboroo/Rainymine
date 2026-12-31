@@ -187,3 +187,27 @@ python -c "import sys; sys.path.insert(0, 'tests'); from test_disk_preview_pick 
 [VTK 9.3.1](https://pypi.org/project/vtk/9.3.1/) нь Windows x64 CPython 3.12 багцтай.
 [BSD-3-Clause](https://vtk.org/about/#license) лицензийн мэдэгдэл, нөхцөл, баталгааны татгалзлыг түгээлтэд хадгална.
 [VTK 9.7.3](https://vtk.org/download/) гарсан ч энэ засварт хувилбар, хамаарал, файл уншигч өөрчлөөгүй. Шинэ хувилбарын аюулгүй байдал, багцлалт, GPU нийцлийг тусад нь шалгана.
+
+## 2026-12-31 · №43 — 3D тестийн дараа ЭБМЗ тайлан экспортлох
+
+[Windows 52652071733](https://github.com/ssboroo/Rainymine/actions/runs/52652071733/job/162939516770)
+дээр 3D сонголтын хоёр тест тэнцсэн ч дараагийн `test_one_click_runs_real_export_in_background`
+дээр процесс код 1-ээр зогссон. Windows логт native stack байгаагүй.
+Linux offscreen дээр тайлангийн тест дангаар тэнцсэн. Харин хуучин хоёр тестийн араас
+ажиллуулахад Qt event loop руу ороход процесс унасан (SIGSEGV, 139).
+`close()`-ийн дараа эцэг цонх, диалог, шошго гурвуул хүчинтэй үлдэж байсныг шалгав.
+
+[Тестийн цэвэрлэгээ](../tests/test_disk_preview_pick.py) нь диалог, дараа нь эцэг цонхны
+зөвхөн өөрийнх нь DeferredDelete үйл явдлыг GUI thread дээр гүйцэтгэж, native объект
+устсаныг шалгана. Бусад цонхны event, timer-ийг ажиллуулахгүй.
+[Тайлангийн бодит экспорт](../tests/test_ebmz_report.py), түүний шалгалт өөрчлөгдөөгүй.
+
+Төслийн үндсэн хавтсаас хоёр тестийн багцыг нэг процесс дотор ажиллуулна.
+
+```sh
+python -X faulthandler -m unittest -v tests.test_disk_preview_pick tests.test_ebmz_report.ReportTests.test_one_click_runs_real_export_in_background
+```
+
+- №42 орсон [main](https://github.com/ssboroo/Rainymine/commit/56b1e9e82cc40313557a717672bd15b38b24e620) дээр №43-тай хамт Linux offscreen орчинд дээрх дараалал таван удаа дараалан тэнцэв. Дискэн харагдацын 25, тайлангийн 8, нөөцийн 6 тест нийт 39/39 тэнцсэн.
+- Дээрх benchmark-ийг давтахад 50,001 ба 25,000 мөрийн медиан 6.19 ба 2.96 мс. Физик Windows/GPU-ийн хэмжилт болон №43-ын шинэ Windows CI тусдаа шаардлагатай.
+- [Qt-ийн объектын амьдралын мөчлөг](https://doc.qt.io/qt-6/qobject.html#deleteLater), [sendPostedEvents](https://doc.qt.io/qt-6/qcoreapplication.html#sendPostedEvents) ашиглав. Тестийн isValid нь PySide6-Essentials 6.8.3-ын тогтоосон [Shiboken6 6.8.3](https://pypi.org/project/shiboken6/6.8.3/) хамааралд бий (The Qt Company, LGPL-3.0-only эсвэл GPL-2.0-only эсвэл GPL-3.0-only). Шинэ сан, түгээлтийн файл болон лицензийн өөрчлөлт байхгүй.

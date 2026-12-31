@@ -4,7 +4,9 @@ from unittest.mock import patch
 
 import numpy as np
 import vtk
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QWidget
+from shiboken6 import isValid
 from vtkmodules.qt import QVTKRenderWindowInteractor as qvtk
 
 from rainymine.large_view import LargePreviewFactory
@@ -60,10 +62,10 @@ class PreviewPickTests(unittest.TestCase):
                        source_points=n, matched_before_sampling=n)
         self.parent = QWidget()
         self.parent._preview_dialogs = []
-        self.addCleanup(self.parent.close)
+        self.addCleanup(self.close_preview_widget, self.parent)
         with patch.object(qvtk, 'QVTKRenderWindowInteractor', PreviewWidget):
             dialog = LargePreviewFactory.show(self.parent, payload, 'Test')
-        self.addCleanup(dialog.close)
+        self.addCleanup(self.close_preview_widget, dialog)
         _, _, renderer, self.mapper, _, widget, *_ = dialog.pipeline
         self.events = widget.callbacks
         self.camera = renderer.GetActiveCamera()
@@ -73,6 +75,15 @@ class PreviewPickTests(unittest.TestCase):
         self.camera.SetClippingRange(1, 40)
         self.label = dialog.findChildren(QLabel)[-1]
         self.lod, self.measure = dialog.findChildren(QCheckBox)
+
+    def close_preview_widget(self, widget):
+        # LIFO: release the dialog before its parent, on the GUI thread.
+        # Do not leave Qt/VTK teardown to another test's nested export loop
+        # or dispatch unrelated timers, events or deferred deletes.
+        self.assertTrue(widget.close())
+        widget.deleteLater()
+        QCoreApplication.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
+        self.assertFalse(isValid(widget), 'Preview widget survived test cleanup')
 
     def click(self):
         self.events['LeftButtonPressEvent'](None, None)
