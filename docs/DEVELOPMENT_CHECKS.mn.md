@@ -6,11 +6,55 @@
 
 Дараагийн өөрчлөлт бүрд холбогдох мөрийн төлөв, огноо, тест, PR эсвэл тайлангийн холбоосыг шинэчилнэ. Тухайн хувилбарын шалгалт алдаатай бол өмнөх хувилбарын нотолгоог хадгалж, мөрийг дахин нээнэ. Хөндлөнгийн үнэлгээ шаардсан мөрийг зөвхөн хянагчийн зөвшөөрлөөр хаана.
 
+
+## 2026-12-29 · F06/D03 холбоотой дискэн сангийн нөөц
+
+- Main [4c0bf72](https://github.com/ssboroo/Rainymine/commit/4c0bf7208d6c519ae0b94f0fe97e5bd2f27b7533)-ийн
+  [Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52421747441)
+  амжилттай. PR #29–40 merged; [#41](https://github.com/ssboroo/Rainymine/pull/41)-ийн
+  exact head 9abe964-ийн Windows CI [52422472545](https://github.com/ssboroo/Rainymine/actions/runs/52422472545)
+  Geometry/file/scene test үеэр cancelled, дараагийн алхмууд skipped.
+  Ижил build job дахин ажиллуулсан; эхлэхэд pending тул #41-д merge хийгээгүй.
+  Draft #27 хэвээр. Шинэ өөрчлөлт current main-аас тусдаа салбар дээр.
+- **Мэргэжлийн хэрэгсэл → Төслийн багц → Төслийн бүрэн багц хадгалах…**
+  (.rmpack) нь linked .rmdb бүрийг SQLite `mode=ro` connection-аар уншиж,
+  backup эхлэхээс өмнө read transaction тогтооно. Committed WAL snapshot
+  орно, uncommitted / дараа committed өөрчлөлт орохгүй. Эх зам алга болсон
+  үед хоосон DB үүсгэхгүй; destination хувийн snapshot-д л
+  `journal_mode=DELETE` тогтооно. WAL/shm тусдаа файлыг zip-д оруулахгүй.
+  Pinned page_count × page_size төсөвт бодитоор тооцно (5 GB хязгаар хэвээр).
+- Гэмтсэн түүхийн/undo schema, байхгүй/сөрөг revision cursor-г
+  `quick_check` OK байсан ч татгалзана. SHA256, CRS/нэгж, atomic pack
+  replace ба restore destination cleanup хэвээр. Энэ нь schema-level
+  шалгалт, бүх history-ийн утгын хараат бус аудит биш.
+- [6 шинэ regression](../tests/test_project_pack_snapshot.py):
+  50,000 synthetic блок, Unicode/# зам, идэвхтэй WAL writer backup
+  дундуур commit хийх, эх main hash, grade 0/NULL, redo/undo, дан .rmdb,
+  missing source race, цуцлалт, WAL хэмжээ, гэмтсэн schema/cursor.
+  5 өмнөх pack + 4 project/history + 18 core = **33/33** Linux дээр тэнцсэн.
+- 1,000,000 synthetic блок, SQLite 3.55.0 / Python 3.12.16:
+  create 1.978 с, export 1.415 с, restore 0.278 с,
+  standalone snapshot 42,348,544 B, .rmpack 4,839,313 B,
+  peak RSS 82.6 MiB, reopened 1,000,000 blocks, quick_check OK,
+  ID0 grade=0/ore. CPU/file benchmark; 10/50 сая, бодит Windows/power-loss
+  баталгаа биш.
+- [SQLite Online Backup API](https://sqlite.org/c3ref/backup_finish.html),
+  [WAL](https://sqlite.org/wal.html), [SQLite public-domain copyright](https://sqlite.org/copyright.html)
+  ашигласан; Python-ийн байгаа sqlite3-ийг дахин ашиглав.
+  Шинэ dependency/гуравдагч талын код/лиценз/secret өөрчлөөгүй.
+- **Хязгаар:** autosave нь .rmine төслийн JSON snapshot хэвээр, .rmdb-ийн
+  автомат backup биш. Тиймээс чухал засварын өмнө/дараа .rmpack хадгалж,
+  шинэ хавтсанд сэргээж шалгана; store бүр тусдаа snapshot, cross-DB
+  transaction биш; local filesystem, disk-full/power-loss ба физик Windows
+  шалгалт үлдсэн. F06/D03 partial; 17/30 = 56.7% функциональ,
+  1/14 = 7.1% production. Хувь өсгөөгүй.
+
+
 | ID | Хэмжиж шалгах үр дүн | Төлөв ба нотолгоо |
 |---|---|---|
 | D01 | Хоёр төрлийн блокийн харьцуулалтаар давхар таарсан төвөөс буруу зөвшөөрсөн мөр 0. Жишиг мөрийн дараалал үр дүнд нөлөөлөхгүй. | Локал болон [Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/51223914944) тэнцсэн. [PR №30](https://github.com/ssboroo/Rainymine/pull/30), [7 тест](../tests/test_reference_pairing.py) |
 | D02 | Хоёр өөр координатын систем эсвэл агуулгын нэгжтэй эх сурвалжийг зөрүүтэй гэж тэмдэглэж, дүнг зөвшөөрөхөөс өмнө шийдвэрлэнэ. Тохирсон ба зөрсөн жишээ тус бүрээр шалгана. | Зарласан CRS/нэгжийн 11 тест болон [Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/51253091355) тэнцсэн. Бодит өгөгдөл болон UI баталгаа үлдсэн. |
-| D03 | 50,000 блоктой төслийг хадгалах, нээх, буцаах, сэргээхэд ID, NULL, нэгж, агуулга өөрчлөгдөхгүй. Диск дүүрэх болон бичилт тасрахад сүүлийн бүтэн хуулбар уншигдана. | Хэсэгчилсэн. [PR №33-ын 50,000 блок, Undo/Redo Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52035696469) тэнцсэн. [Recovery зэрэг process-ийн mutation lock](../tests/test_recovery_concurrency.py) Linux дээр тэнцсэн. Main-ийн [Windows CI 52133427945](https://github.com/ssboroo/Rainymine/actions/runs/52133427945) тэнцсэн. Идэвхтэй session lease [PR #38 Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52199540416) тэнцэж main-д нэгтгэсэн. Бодит диск/power-loss, хуучин build-тай зэрэг ажиллах ба .rmdb тусдаа нөөц үлдсэн. |
+| D03 | 50,000 блоктой төслийг хадгалах, нээх, буцаах, сэргээхэд ID, NULL, нэгж, агуулга өөрчлөгдөхгүй. Диск дүүрэх болон бичилт тасрахад сүүлийн бүтэн хуулбар уншигдана. | Хэсэгчилсэн. [PR №33-ын 50,000 блок, Undo/Redo Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52035696469) тэнцсэн. [Recovery зэрэг process-ийн mutation lock](../tests/test_recovery_concurrency.py) Linux дээр тэнцсэн. Main-ийн [Windows CI 52133427945](https://github.com/ssboroo/Rainymine/actions/runs/52133427945) тэнцсэн. Идэвхтэй session lease [PR #38 Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52199540416) тэнцэж main-д нэгтгэсэн. Гар ажиллагаатай .rmpack linked DB snapshot: read-only, pinned committed WAL, history schema, source race, cancellation [6 regression](../tests/test_project_pack_snapshot.py) локал тэнцсэн (шинэ PR). Autosave-д .rmdb бүрэн оруулах, бодит диск/power-loss ба хуучин build-тай зэрэг ажиллах үлдсэн. |
 | G01 | Хагарал, атираа, давтагдсан судлын тус тусын хяналтын огтлолд буруу бүс дамнасан холбоос 0. Заагийн зөрүүг метрээр тайлагнаж, геологичийн урьдчилан тогтоосон хүлцэлтэй тулгана. | Хэсэгчилсэн. [Хиймэл загвар](../tests/test_geology_review.py) |
 | G02 | Кригингийн цооног хасах хяналтаар өөрийн цооногийн сорьц ашигласан тохиолдол 0. Домэйн бүрийн bias, RMSE, стандартчилсан алдаа, таамаггүй тоог хянагчийн жишигтэй тулгана. | Хэсэгчилсэн. [Кригингийн жишээ](REVIEW_WORKFLOW.mn.md) |
 | C01 | Ил уурхайн мөргөцөг, налуу зам, далд малталтын тус бүр нэг хараат бус CAD жишээнд урт, налуу, эзлэхүүн ба мөргөлдөөний зөрүүг тайлагнана. | Хэсэгчилсэн. Геометрийн томьёоны тест болон [DXF нэгж/WCS-ийн 9 regression](../tests/test_dxf_units.py) Linux-д тэнцсэн; [гадаад CAD/дрон сангийн лицензийн үнэлгээ](EXTERNAL_CAD_PHOTOGRAMMETRY.mn.md). Main-ийн Windows CI 52133427945 тэнцсэн; бодит CAD жишиг үлдсэн. |

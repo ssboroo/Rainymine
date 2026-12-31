@@ -25,13 +25,55 @@ def _digest(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 
 
-def _check_store(path,project):
+def _check_units(store,project):
     from pyproj import CRS
-    with DiskModel(path) as store:
-        if CRS.from_user_input(store.meta['crs'])!=CRS.from_user_input(project.crs_code) or store.meta['grade_unit']!=project.grade_unit:
-            raise ValueError('Холбоотой блок сангийн CRS / агуулгын нэгж зөрсөн.')
-        if store.db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('Блок сан гэмтсэн.')
+    if CRS.from_user_input(store.meta['crs'])!=CRS.from_user_input(project.crs_code) or store.meta['grade_unit']!=project.grade_unit:
+        raise ValueError('Холбоотой блок сангийн CRS / агуулгын нэгж зөрсөн.')
+
+
+def _check_store(path,project):
+    # quick_check checks the SQLite structure, not the application schema.
+    # Refuse a pack which restores a block table but has lost edit history.
+    with DiskModel(path,read_only=True) as store:
+        _check_units(store,project)
+        db=store.db
+        try:
+            db.execute('SELECT id,x,y,z,dx,dy,dz,grade,density,domain FROM blocks LIMIT 0')
+            db.execute('SELECT id,label FROM revisions LIMIT 0')
+            db.execute('SELECT revision,block_id,og,od,oz,ng,nd,nz FROM changes LIMIT 0')
+            cursor=db.execute('SELECT value FROM metadata WHERE key="cursor"').fetchone()
+            if not cursor or int(cursor[0])<0:raise ValueError('Invalid revision cursor')
+        except (sqlite3.Error,ValueError,TypeError) as exc:
+            raise ValueError('Блок сангийн түүхийн бүтэц / revision cursor буруу.') from exc
+        if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('Блок сан гэмтсэн.')
         return store.count()
+
+
+def _snapshot_store(source,snapshot,project,cancel,remaining_bytes):
+    """Copy one pinned committed SQLite view, including committed WAL pages."""
+    started=time.monotonic()
+    def progress(status,remaining,pages):
+        _cancel(cancel)
+        if time.monotonic()-started>600:raise TimeoutError('Блок сан snapshot хугацаа хэтэрсэн.')
+    with DiskModel(source,read_only=True) as src:
+        _check_units(src,project)
+        # Pin the read view before the first incremental backup step.
+        # A concurrent WAL writer may commit, but cannot change this view.
+        src.db.execute('BEGIN')
+        src.db.execute('SELECT value FROM metadata WHERE key="model"').fetchone()
+        page_count=src.db.execute('PRAGMA page_count').fetchone()[0]
+        page_size=src.db.execute('PRAGMA page_size').fetchone()[0]
+        if page_count*page_size>remaining_bytes:raise ValueError('Багцын задарсан хэмжээ 5 GB-аас их.')
+        dst=sqlite3.connect(snapshot)
+        try:
+            src.db.backup(dst,pages=256,progress=progress,sleep=.05)
+            _cancel(cancel)
+            # Only this private copy changes journal mode. A pack contains a
+            # self-contained rmdb, never a separately copied -wal/-shm file.
+            if dst.execute('PRAGMA journal_mode=DELETE').fetchone()[0].lower()!='delete':
+                raise ValueError('Блок сангийн бие даасан snapshot үүсгэсэнгүй.')
+        finally:dst.close()
+    _check_store(snapshot,project)
 
 
 def export_project_pack(path,project,cancel=None):
@@ -50,15 +92,7 @@ def export_project_pack(path,project,cancel=None):
             root=Path(directory);(root/'stores').mkdir();files={};relative=[];total=0
             for index,source in enumerate(sources):
                 _cancel(cancel);name=f'stores/{index}.rmdb';snapshot=root/name
-                _check_store(source,candidate)
-                started=time.monotonic()
-                def progress(status,remaining,pages):
-                    _cancel(cancel)
-                    if time.monotonic()-started>600:raise TimeoutError('Блок сан snapshot хугацаа хэтэрсэн.')
-                src=sqlite3.connect(source);dst=sqlite3.connect(snapshot)
-                try:src.backup(dst,pages=256,progress=progress,sleep=.05)
-                finally:src.close();dst.close()
-                _check_store(snapshot,candidate)
+                _snapshot_store(source,snapshot,candidate,cancel,MAX_PACK_BYTES-total)
                 relative.append(name);total+=snapshot.stat().st_size
                 if total>MAX_PACK_BYTES:raise ValueError('Багцын задарсан хэмжээ 5 GB-аас их.')
                 files[name]={'bytes':snapshot.stat().st_size,'sha256':_digest(snapshot)}
