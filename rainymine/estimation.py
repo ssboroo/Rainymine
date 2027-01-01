@@ -266,24 +266,69 @@ def estimate_model(project,bounds,size,params,domain=None,cancel=None,progress=N
     return {'blocks':blocks,'params':deepcopy(params),'subblock_levels':levels,'faults':faults,'grid_angles':list(grid_angles),'grid_origin':list(bounds[:3]),'capped_sample_count':estimator.capped_count,'bounds':list(bounds),'size':list(size),'domain':deepcopy(domain),'input_sha256':fingerprint,'run_sha256':run_sha256,'status_counts':statuses,'software_version':__version__,'support':('point at block centre' if math.prod(discretization)==1 else 'discretized block average; midpoint quadrature; common centre-selected neighborhood'),'discretization':list(discretization),'classification':'UNCLASSIFIED — independent geological benchmark pending','sample_count':len(samples)}
 
 
-def cross_validate(samples,params,mode='hole',limit=1000,cancel=None,progress=None):
+def _validation_metrics(rows, attempted):
+    errors = np.asarray([r['error'] for r in rows])
+    standardized = [r['standardized_error'] for r in rows if r['standardized_error'] is not None]
+
+    def rms(values):
+        return float(np.sqrt(np.mean(np.square(values)))) if len(values) else None
+
+    return dict(attempted=attempted, predicted=len(rows), unestimated=attempted-len(rows),
+                bias=float(errors.mean()) if rows else None,
+                mae=float(np.abs(errors).mean()) if rows else None,
+                rmse=rms(errors),
+                raw_rmse=rms([r['estimated']-r['raw_grade'] for r in rows]),
+                baseline_rmse=rms([r['baseline_grade']-r['observed'] for r in rows]),
+                standardized_n=len(standardized),
+                mean_standardized=float(np.mean(standardized)) if standardized else None,
+                rms_standardized=rms(standardized))
+
+
+def cross_validate(samples, params, mode='hole', limit=1000, cancel=None, progress=None):
     if len(samples)>10000:raise ValueError('Cross-validation-д 10000 хүртэл support дэмжинэ.')
     if mode not in ('hole','sample'):raise ValueError('Validation горим буруу.')
-    est=Estimator(samples,params);indices=np.linspace(0,len(samples)-1,min(len(samples),limit),dtype=int);rows=[]
-    for position,i in enumerate(indices):
+    est = Estimator(samples, params)
+    indices = np.linspace(0, len(samples)-1, min(len(samples), limit), dtype=int)
+    zones = np.asarray(est.zones)
+    if mode == 'hole':
+        holes = [s.get('hole_id') for s in samples]
+        if any(not isinstance(h, str) or not h.strip() for h in holes):
+            raise ValueError('Цооногоор шалгахад сорьц бүрийн hole_id шаардлагатай.')
+        _, groups = np.unique(holes, return_inverse=True)
+    else:
+        groups = np.arange(len(samples))
+    means, attempts, zone_rows = {}, {}, {}
+    rows = []
+    for position, i in enumerate(indices.tolist()):
         if cancel and cancel():raise RuntimeError('Хөндлөн шалгалт цуцлагдлаа.')
-        s=samples[int(i)];prediction=est.predict(s['xyz'],excluded=int(i),exclude_hole=s['hole_id'] if mode=='hole' else None)
-        if prediction['grade'] is not None:rows.append({'sample_index':int(i),'hole_id':s['hole_id'],'observed':s['grade'],'estimated':prediction['grade'],'error':prediction['grade']-s['grade']})
+        sample, zone = samples[i], est.zones[i]
+        attempts[zone] = attempts.get(zone, 0) + 1
+        prediction = est.predict(sample['xyz'], excluded=i,
+                                 exclude_hole=sample['hole_id'] if mode == 'hole' else None)
+        grade = prediction['grade']
+        if grade is not None:
+            # Mask before summing so even extreme held grades cannot affect the mean.
+            key = (zone, groups[i])
+            if key not in means:
+                training = (zones == zone) & (groups != groups[i])
+                means[key] = float(est.values[training].mean())
+            observed = float(est.values[i])
+            error = grade - observed
+            variance = prediction['variance']
+            se = math.sqrt(variance) if variance is not None else None
+            row = dict(sample_index=i, hole_id=sample['hole_id'], fault_zone=zone,
+                       raw_grade=float(sample['grade']), observed=observed, estimated=grade,
+                       error=error, baseline_grade=means[key], kriging_se=se,
+                       standardized_error=error/se if se else None,
+                       training_holes=prediction['distinct_holes'])
+            rows.append(row)
+            zone_rows.setdefault(zone, []).append(row)
         if progress:progress(position+1,len(indices))
-    errors=np.array([r['error'] for r in rows]);obs=np.array([r['observed'] for r in rows]);pred=np.array([r['estimated'] for r in rows])
-    # Baseline is computed from each training fold, never from the held-out values.
-    baseline=[]
-    for r in rows:
-        train=[s['grade'] for j,s in enumerate(samples) if (s['hole_id']!=r['hole_id'] if mode=='hole' else j!=r['sample_index'])]
-        baseline.append(float(np.mean(train))-r['observed'])
-    return {'params':deepcopy(params),'mode':'leave-one-hole-out' if mode=='hole' else 'leave-one-sample-out','attempted':len(indices),'predicted':len(rows),'unestimated':len(indices)-len(rows),
-        'bias':float(errors.mean()) if len(rows) else None,'mae':float(np.abs(errors).mean()) if len(rows) else None,'rmse':float(np.sqrt((errors**2).mean())) if len(rows) else None,
-        'baseline_rmse':float(np.sqrt(np.mean(np.array(baseline)**2))) if baseline else None,'rows':rows,'independent_geologist_review':False}
+    summaries = [dict(fault_zone=z, **_validation_metrics(zone_rows.get(z, []), attempts[z]))
+                 for z in sorted(attempts)]
+    return dict(params=deepcopy(params), mode='leave-one-hole-out' if mode=='hole' else 'leave-one-sample-out',
+                **_validation_metrics(rows, len(indices)), by_fault_zone=summaries, rows=rows,
+                independent_geologist_review=False)
 
 
 def experimental_variogram(samples,lag_width=20,lags=15,direction=None,faults=None):

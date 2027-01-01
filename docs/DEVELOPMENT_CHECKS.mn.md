@@ -56,7 +56,7 @@
 | D02 | Хоёр өөр координатын систем эсвэл агуулгын нэгжтэй эх сурвалжийг зөрүүтэй гэж тэмдэглэж, дүнг зөвшөөрөхөөс өмнө шийдвэрлэнэ. Тохирсон ба зөрсөн жишээ тус бүрээр шалгана. | Зарласан CRS/нэгжийн 11 тест болон [Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/51253091355) тэнцсэн. Бодит өгөгдөл болон UI баталгаа үлдсэн. |
 | D03 | 50,000 блоктой төслийг хадгалах, нээх, буцаах, сэргээхэд ID, NULL, нэгж, агуулга өөрчлөгдөхгүй. Диск дүүрэх болон бичилт тасрахад сүүлийн бүтэн хуулбар уншигдана. | Хэсэгчилсэн. [PR №33-ын 50,000 блок, Undo/Redo Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52035696469) тэнцсэн. [Recovery зэрэг process-ийн mutation lock](../tests/test_recovery_concurrency.py) Linux дээр тэнцсэн. Main-ийн [Windows CI 52133427945](https://github.com/ssboroo/Rainymine/actions/runs/52133427945) тэнцсэн. Идэвхтэй session lease [PR #38 Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52199540416) тэнцэж main-д нэгтгэсэн. Гар ажиллагаатай .rmpack linked DB snapshot: read-only, pinned committed WAL, history schema, source race, cancellation [6 regression](../tests/test_project_pack_snapshot.py) локал тэнцсэн (шинэ PR). Autosave-д .rmdb бүрэн оруулах, бодит диск/power-loss ба хуучин build-тай зэрэг ажиллах үлдсэн. |
 | G01 | Хагарал, атираа, давтагдсан судлын тус тусын хяналтын огтлолд буруу бүс дамнасан холбоос 0. Заагийн зөрүүг метрээр тайлагнаж, геологичийн урьдчилан тогтоосон хүлцэлтэй тулгана. | Хэсэгчилсэн. [Хиймэл загвар](../tests/test_geology_review.py) |
-| G02 | Кригингийн цооног хасах хяналтаар өөрийн цооногийн сорьц ашигласан тохиолдол 0. Домэйн бүрийн bias, RMSE, стандартчилсан алдаа, таамаггүй тоог хянагчийн жишигтэй тулгана. | Хэсэгчилсэн. [Кригингийн жишээ](REVIEW_WORKFLOW.mn.md) |
+| G02 | Кригингийн цооног хасах хяналтаар өөрийн цооногийн сорьц ашигласан тохиолдол 0. Домэйн бүрийн bias, RMSE, стандартчилсан алдаа, таамаггүй тоог хянагчийн жишигтэй тулгана. | Хэсэгчилсэн. [Кригингийн жишээ](REVIEW_WORKFLOW.mn.md), [бүсийн тест](../tests/test_cross_validation_zones.py) |
 | C01 | Ил уурхайн мөргөцөг, налуу зам, далд малталтын тус бүр нэг хараат бус CAD жишээнд урт, налуу, эзлэхүүн ба мөргөлдөөний зөрүүг тайлагнана. | Хэсэгчилсэн. Геометрийн томьёоны тест болон [DXF нэгж/WCS-ийн 9 regression](../tests/test_dxf_units.py) Linux-д тэнцсэн; [гадаад CAD/дрон сангийн лицензийн үнэлгээ](EXTERNAL_CAD_PHOTOGRAMMETRY.mn.md). Main-ийн Windows CI 52133427945 тэнцсэн; бодит CAD жишиг үлдсэн. |
 | M01 | Олборлох дараалал, овоолго, тээвэр, тэжээлийн хүчин чадлыг зөрчсөн үе 0. Тонн, металл, мөнгөн урсгалын балансыг уурхайн инженерийн жишигтэй тулгана. | Хэсэгчилсэн. [Үеийн тооцоо](../tests/test_geology_review.py) |
 | P01 | 10 ба 50 сая блоктой торын уншилт, хадгалалт, дахин нээлт, цуцлалт бүрд гэмтсэн файл 0. Тогтоосон төхөөрөмж дээр RAM, FPS, хариу өгөх хугацааг бүртгэнэ. | Дискэн [10 сая](benchmarks/linked-strata-10m-linux.json), [50 сая](benchmarks/linked-strata-50m-linux.json) хэмжилт бий. [XYZ 3D түүвэр ба эх ID-ийн regression](DISK_PREVIEW_3D.mn.md) тэнцсэн. Үндсэн 3D workspace-д 100,000 хүртэл эх блокийн read-only overlay, world registration ба camera fit [regression](../tests/test_disk_workspace_overlay.py) Linux дээр тэнцсэн. Үндсэн scene-ийн [disk-only эх ID/төвийн хэмжилт](../tests/test_disk_workspace_pick.py) локал тэнцсэн. Хөдөлгөөний LOD болон [засварын дараах шинэчлэлтийн нотолгоо](DISK_PREVIEW_3D.mn.md) нэмэгдсэн. Огтлол, гаднын өөрчлөлт, бодит 10/50 сая блокийн интерактив Windows/FPS шалгалт үлдсэн. |
@@ -236,3 +236,41 @@ python -m unittest discover -s tests -p "test_reference_pairing.py" -v
 50,000 блоктой тусдаа offscreen туршилтаар Qt worker ашиглан NULL → 1.5 → NULL → 1.5
 дарааллыг батлав. F24/P01 хэсэгчилсэн хэвээр. Функциональ 17/30, үйлдвэрлэлийн
 баталгаа 1/14. Огтлол ба бодит Windows/GPU үнэлгээ хийгдээгүй.
+
+## 2027-01-01 · F11/G02 хагарлын бүсийн хөндлөн шалгалт
+
+[№44](https://github.com/ssboroo/Rainymine/pull/44) нэгтгэсний дараах
+[main 75b034e Windows CI](https://github.com/ssboroo/Rainymine/actions/runs/52969820541)
+тэнцсэн (эх код, багцад тус бүр 488 тест). Энэ нь засварын өмнөх суурь.
+
+- Хоёр бүсийн 100, 10 ба 2, 2 гэсэн дөрвөн композит, дээд хязгаар 10.
+  Өмнө нь хяналтын дундаж хоёр бүсийг хольж baseline RMSE 55.21272 гарсан.
+  Одоо бүс тус бүр дотор ижил хязгаарласан утгатай учир baseline RMSE болон
+  RMSE 0, анхны утгаар raw RMSE 45 хэвээр. [Хэрэглэх заавар](REVIEW_WORKFLOW.mn.md).
+- Локал Linux, Python 3.12 дээр 41/41 тест, үүнд [6 шинэ шалгалт](../tests/test_cross_validation_zones.py)
+  болон сэргээх цонхны тест багтсан. `python -m tests.test_cross_validation_zones`
+  ажиллуулахад 10,000 зохиомол сорьц, 2 бүс, 1,000 цэгийн ordinary kriging
+  шалгалтын 3 давталтын медиан 0.663 секунд. Энэ нь 3D блокийн хурдыг хэмжихгүй.
+- [NumPy Developers 2.2.6](https://pypi.org/project/numpy/2.2.6/) (BSD-3-Clause,
+  [лиценз](https://numpy.org/doc/stable/license.html)) ашиглан бүс ба цооногоор
+  шүүсний дараа [дундаж](https://numpy.org/doc/2.2/reference/generated/numpy.mean.html)
+  бодно. [LeaveOneGroupOut](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.LeaveOneGroupOut.html)
+  зарчимтай тулгав. Шинэ сан, хуулсан код байхгүй. Түгээлтийн лицензийн хяналт хэвээр.
+- F11-ийн хүрээ өөрчлөгдөөгүй. G02 хэсэгчилсэн, бодит ордын домэйн тус бүрийн
+  жишиг ба хөндлөнгийн баталгаа үлдсэн. Функциональ 17/30, үйлдвэрлэлийн баталгаа 1/14.
+
+### №45 Windows EXE шалгалт
+
+[Эхний хоёр оролдлого](https://github.com/ssboroo/Rainymine/actions/runs/53104700231)
+тус бүрд 494 Python тест тэнцсэн ч багцалсан EXE-ийн шалгалт 1 буцаасан.
+Суурьтай харьцуулахад attrs 26.1.0 → 26.2.0 өөрчлөгдсөн. Windows-ийн
+хоосон логоос Python traceback авах боломжгүй байв. Linux дээр PyInstaller
+6.12.0, Fiona 1.10.1, jsonschema 4.23.0, attrs 26.2.0 ашиглаж жижиг
+багцад Fiona импортлоход attr.validators олдохгүй байсныг давтав.
+[Шинэ хувилбарын өөрчлөлт](https://www.attrs.org/en/stable/changelog.html)
+дээр модулиудыг хэрэгтэй үед нь ачаалдаг болсон. PyInstaller-д
+`--hidden-import attr.validators` нэмэхэд ижил жишээ тэнцэв.
+[attrs 26.2.0](https://pypi.org/project/attrs/26.2.0/) нь өмнөх дам хамаарал.
+Hynek Schlawack болон attrs contributors-ийн MIT лицензийг багцад
+метадататай нь оруулна. [EXE шалгалт](../rainymine/packaged_checks.py)
+GeoTIFF болон GeoPackage файлыг бодитоор уншиж шалгана.
