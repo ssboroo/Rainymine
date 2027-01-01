@@ -93,6 +93,13 @@ class DiskWorkspaceOverlayTests(unittest.TestCase):
     def test_clipping_hides_unsupported_overlay_and_rebuild_removes_it(self):
         layer = self.show()
         self.scene.set_section((90,0,80))
+        self.assertTrue(layer.actor.GetVisibility())
+        self.assertFalse(layer.outline.GetVisibility())
+        mask = abs(self.payload['xyz'][:,0] - self.scene.origin[0]) < 45
+        np.testing.assert_array_equal(layer.active_payload['source_index'], self.payload['source_index'][mask])
+        np.testing.assert_allclose(layer.bounds()[:2], [-40, 40], atol=1e-8)
+        # An oblique slab cannot be represented by scaling an axis-aligned box.
+        self.scene.set_section((45,0,80))
         self.assertEqual(layer.actor.GetVisibility(), 0)
         self.assertEqual(layer.outline.GetVisibility(), 0)
         self.assertEqual(layer.legend.GetVisibility(), 0)
