@@ -258,3 +258,19 @@ python -m unittest discover -s tests -p "test_reference_pairing.py" -v
   зарчимтай тулгав. Шинэ сан, хуулсан код байхгүй. Түгээлтийн лицензийн хяналт хэвээр.
 - F11-ийн хүрээ өөрчлөгдөөгүй. G02 хэсэгчилсэн, бодит ордын домэйн тус бүрийн
   жишиг ба хөндлөнгийн баталгаа үлдсэн. Функциональ 17/30, үйлдвэрлэлийн баталгаа 1/14.
+
+### №45 Windows EXE шалгалт
+
+[Эхний хоёр оролдлого](https://github.com/ssboroo/Rainymine/actions/runs/53104700231)
+тус бүрд 494 Python тест тэнцсэн ч багцалсан EXE-ийн шалгалт 1 буцаасан.
+Суурьтай харьцуулахад attrs 26.1.0 → 26.2.0 өөрчлөгдсөн. Windows-ийн
+хоосон логоос Python traceback авах боломжгүй байв. Linux дээр PyInstaller
+6.12.0, Fiona 1.10.1, jsonschema 4.23.0, attrs 26.2.0 ашиглаж жижиг
+багцад Fiona импортлоход attr.validators олдохгүй байсныг давтав.
+[Шинэ хувилбарын өөрчлөлт](https://www.attrs.org/en/stable/changelog.html)
+дээр модулиудыг хэрэгтэй үед нь ачаалдаг болсон. PyInstaller-д
+`--hidden-import attr.validators` нэмэхэд ижил жишээ тэнцэв.
+[attrs 26.2.0](https://pypi.org/project/attrs/26.2.0/) нь өмнөх дам хамаарал.
+Hynek Schlawack болон attrs contributors-ийн MIT лицензийг багцад
+метадататай нь оруулна. [EXE шалгалт](../rainymine/packaged_checks.py)
+GeoTIFF болон GeoPackage файлыг бодитоор уншиж шалгана.
