@@ -400,7 +400,13 @@ class Workbench(Window):
             def work(cancel,progress):return cross_validate(sample_support(project,params['composite_length'],params['minimum_coverage']),params,cancel=cancel,progress=progress)
             def apply(result):
                 p=deepcopy(self.project);p.workspace['cross_validation']=result;self.commit(p)
-                summary={k:v for k,v in result.items() if k!='rows'};QMessageBox.information(self,'Leave-one-hole-out validation',json.dumps(summary,ensure_ascii=False,indent=2));self.chart('Observed / Estimated — leave-one-hole-out',result['rows'],'observed','estimated',True);self.chart('Residuals',result['rows'],'observed','error');self.show_rows('Observed / estimated / residual',result['rows'])
+                summary = {k:v for k,v in result.items() if k not in ('rows','by_fault_zone')}
+                QMessageBox.information(self, 'Leave-one-hole-out validation', json.dumps(summary, ensure_ascii=False, indent=2))
+                if params.get('faults'):
+                    self.show_rows('Хагарлын бүсээр — хөндлөн шалгалт', result['by_fault_zone'])
+                self.chart('Observed / Estimated — leave-one-hole-out',result['rows'],'observed','estimated',True)
+                self.chart('Residuals',result['rows'],'observed','error')
+                self.show_rows('Observed / estimated / residual',result['rows'])
             self.launch_task('Хөндлөн шалгалт…',work,apply,with_progress=True)
         self.guard(run)
     def variogram(self):
