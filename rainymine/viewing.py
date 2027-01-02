@@ -2,6 +2,9 @@
 from copy import deepcopy
 from .core import finite
 
+# Signed difference between two projected coordinates within ±1e9 metres.
+SECTION_OFFSET_LIMIT = 2_000_000_000
+
 DEFAULT_STYLE={'visible':True,'opacity':1.,'representation':'surface','color':None}
 
 def validate_viewing(workspace):
@@ -35,7 +38,7 @@ def validate_viewing(workspace):
 def validate_section(values):
     if not isinstance(values,(list,tuple)) or len(values)!=3:raise ValueError('Огтлолын азимут/шилжилт/зузаан шаардлагатай.')
     az,offset,width=values;finite(*values)
-    if not 0<=az<360 or not .1<=width<=200000 or abs(offset)>100000:raise ValueError('Огтлолын тохиргоо хязгаараас гарсан.')
+    if not 0<=az<360 or not .1<=width<=200000 or abs(offset)>SECTION_OFFSET_LIMIT:raise ValueError('Огтлолын тохиргоо хязгаараас гарсан.')
 
 def styled_project(project,key,changes):
     p=deepcopy(project);style=p.workspace.setdefault('layer_styles',{}).setdefault(key,{})
