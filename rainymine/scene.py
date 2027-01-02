@@ -279,13 +279,12 @@ class Scene:
                 self.reset()
 
     def sync_disk_overlay(self):
-        # Clipping a glyph-centre polydata as if it contained block faces
-        # would give misleading sections. Hide the snapshot while clipping.
-        if self.disk_overlay is not None:
+        layer = self.disk_overlay
+        if layer is not None:
             from .render_controls import options
-            clipped = (self.section is not None or self.cutaway
-                       or options(self.project.workspace)['clip_bounds'] is not None)
-            self.disk_overlay.set_visible(not clipped)
+            layer.set_section(self.section)
+            unsupported = self.cutaway or options(self.project.workspace)['clip_bounds'] is not None
+            layer.set_visible(not unsupported)
 
     def apply_render_controls(self):
         from .render_controls import apply_render_options

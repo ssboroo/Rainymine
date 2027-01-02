@@ -42,12 +42,14 @@ def model_preview(model, unit):
                 source_points=len(blocks), matched_before_sampling=len(blocks), stride=1)
 
 
-def preview_polydata(payload):
+def preview_polydata(payload, *, origin=None):
     import vtk
     from vtk.util.numpy_support import numpy_to_vtk,numpy_to_vtkIdTypeArray
     xyz=np.asarray(payload['xyz'],dtype=float);ids=np.asarray(payload['source_index'],dtype=np.int64)
     if xyz.ndim!=2 or xyz.shape[1]!=3 or len(xyz)!=len(ids) or not len(xyz) or not np.isfinite(xyz).all():raise ValueError('Preview-д finite цэг алга.')
-    origin=(xyz.min(axis=0)+xyz.max(axis=0))/2;local=np.asarray(xyz-origin,dtype=np.float32)
+    if origin is None:
+        origin = (xyz.min(axis=0)+xyz.max(axis=0))/2
+    local=np.asarray(xyz-origin,dtype=np.float32)
     points=vtk.vtkPoints();points.SetData(numpy_to_vtk(local,deep=False));poly=vtk.vtkPolyData();poly.SetPoints(points)
     identifier=numpy_to_vtkIdTypeArray(ids,deep=False);identifier.SetName('source_index');poly.GetPointData().AddArray(identifier)
     if payload.get('kind')=='blocks':
@@ -210,6 +212,32 @@ def interaction_lod(poly,maximum=25000):
 DISK_MOTION_LIMIT = 25000
 
 
+def _disk_slab(payload, scene_origin, section):
+    """Intersect axis-aligned boxes with a cardinal vertical slab in world metres."""
+    azimuth, offset, width = section
+    direction = azimuth % 360
+    if (direction not in (0, 90, 180, 270)
+            or tuple(payload.get('grid_angles', (90, 0, 0))) != (90, 0, 0)):
+        return None
+    axis = 0 if direction in (90, 270) else 1
+    midpoint = scene_origin[axis] + (offset if direction < 180 else -offset)
+    centres = np.asarray(payload['xyz'], dtype=float)[:, axis]
+    half = np.asarray(payload['sizes'], dtype=float)[:, axis] * .5
+    left = np.maximum(centres - half, midpoint - width/2)
+    right = np.minimum(centres + half, midpoint + width/2)
+    rows = np.flatnonzero(right > left)
+    if not len(rows):
+        return None
+    # Advanced indexing copies the geometry. Never trim the database snapshot.
+    view = _block_sample(payload, rows)
+    view['source_rows'] = rows
+    view['xyz'] = view['xyz'].astype(float, copy=False)
+    view['sizes'] = view['sizes'].astype(float, copy=False)
+    view['xyz'][:, axis] = (left[rows] + right[rows]) * .5
+    view['sizes'][:, axis] = right[rows] - left[rows]
+    return view
+
+
 class DiskWorkspaceOverlay:
     """One bounded, read-only disk snapshot in the existing scene coordinates.
 
@@ -224,6 +252,7 @@ class DiskWorkspaceOverlay:
         self.poly, self.origin = preview_polydata(payload)
         self.mapper = preview_mapper(self.poly, payload)
         self.payload = self.active_payload = payload
+        self.section = self.slab = self.slab_lod = self.slab_bounds = None
         self.motion = False
         self.motion_filter = None
         self.motion_payload = None
@@ -336,12 +365,47 @@ class DiskWorkspaceOverlay:
         renderer.RemoveActor(self.selection_actor)
         renderer.RemoveActor(self.ruler_actor)
 
+    def set_section(self, section):
+        """Cache clipped geometry once per section, never per camera event."""
+        from .disk_model import _interval_preview_ids
+        key = tuple(section) if section is not None else None
+        if key == self.section:
+            return
+        self.set_visible(False)
+        self.section = key
+        self.slab = self.slab_lod = self.slab_bounds = None
+        self.active_payload = self.payload
+        self.mapper.SetInputData(self.poly)
+        if key is None:
+            self.set_visible(True)
+            return
+        view = _disk_slab(self.payload, self.scene_origin, key)
+        if view is None:
+            return
+        # Keep the original actor translation, colour limits and ID space.
+        poly, _ = preview_polydata(view, origin=self.origin)
+        self.slab = (view, poly)
+        centre = view['xyz'] - self.scene_origin
+        half = view['sizes'] * .5
+        self.slab_bounds = tuple(np.column_stack(((centre-half).min(axis=0),
+                                                  (centre+half).max(axis=0))).ravel())
+        count = len(centre)
+        if count > DISK_MOTION_LIMIT:
+            rows = _interval_preview_ids(count, DISK_MOTION_LIMIT)
+            reduced = _block_sample(view, rows)
+            reduced['source_rows'] = view['source_rows'][rows]
+            self.slab_lod = (reduced, preview_polydata(reduced, origin=self.origin)[0])
+        self.active_payload = view
+        self.mapper.SetInputData(poly)
+        self.set_visible(True)
+
     def set_visible(self, visible):
+        visible = bool(visible and (self.section is None or self.slab is not None))
         if not visible:
             self.set_motion(False)
         self.actor.SetVisibility(visible)
         if self.outline is not None:
-            self.outline.SetVisibility(visible)
+            self.outline.SetVisibility(visible and self.section is None)
         self.legend.SetVisibility(visible)
         if not visible:
             # Never retain a pending endpoint or intercept ordinary clicks
@@ -351,23 +415,33 @@ class DiskWorkspaceOverlay:
 
     def set_motion(self, moving):
         """Switch mapper and picking data together; return True on a change."""
-        moving = bool(moving and self.motion_filter is not None and self.actor.GetVisibility())
+        available = self.slab_lod if self.slab else self.motion_filter
+        moving = bool(moving and available is not None and self.actor.GetVisibility())
         if moving == self.motion:
             return False
         self.motion = moving
-        self.active_payload = self.motion_payload if moving else self.payload
-        self.mapper.SetInputData(self.motion_filter.GetOutput() if moving else self.poly)
+        if self.slab:
+            self.active_payload, poly = self.slab_lod if moving else self.slab
+            self.mapper.SetInputData(poly)
+        else:
+            self.active_payload = self.motion_payload if moving else self.payload
+            self.mapper.SetInputData(self.motion_filter.GetOutput() if moving else self.poly)
         self._update_note()
         return True
 
     def _update_note(self):
         lines = [self.summary]
-        if self.motion:
+        if self.motion or self.slab:
             from .i18n import language
             sampling = self.payload.get('sampling', 'sample')
             lod = 'Motion LOD' if language() == 'en' else 'Хөдөлгөөний LOD'
             lines[0] = (f"{self.name} · {len(self.active_payload['xyz']):,} / "
-                        f"{self.payload['source_points']:,} · {sampling} · {lod}")
+                        f"{self.payload['source_points']:,} · {sampling}")
+            if self.motion:
+                lines[0] += ' · ' + lod
+            if self.slab and self.actor.GetVisibility():
+                lines.append('Slab · source centres and sizes' if language() == 'en'
+                             else 'Зүсэлт · эх блокийн төв ба хэмжээ')
         if not self.actor.GetVisibility():
             lines.append(self.hidden_note)
         else:
@@ -416,6 +490,11 @@ class DiskWorkspaceOverlay:
             transform.SetElement(i,3,float(centre[i]-self.scene_origin[i]))
         self.selection_actor.SetUserMatrix(transform)
         self.selection_actor.VisibilityOn()
+        if self.slab:
+            # Highlight the visible fragment, report and measure the original block.
+            source = self.active_payload['source_rows'][pos]
+            centre = np.asarray(self.payload['xyz'][source], dtype=float)
+            size = np.asarray(self.payload['sizes'][source], dtype=float)
         result = {'source_index':hit['source_index'], 'centre':centre.tolist(),
                   'size':size.tolist(), 'grade':value if math.isfinite(value) else None,
                   'grade_unit':self.payload['grade_unit']}
@@ -438,7 +517,7 @@ class DiskWorkspaceOverlay:
     def bounds(self):
         if not self.actor.GetVisibility():
             return None
-        return self.full_bounds
+        return self.slab_bounds if self.slab else self.full_bounds
 
 
 class LargePreviewFactory:
