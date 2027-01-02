@@ -212,15 +212,23 @@ def interaction_lod(poly,maximum=25000):
 DISK_MOTION_LIMIT = 25000
 
 
-def _disk_slab(payload, scene_origin, section):
-    """Intersect axis-aligned boxes with a cardinal vertical slab in world metres."""
-    azimuth, offset, width = section
+def _disk_axis(payload, azimuth):
     direction = azimuth % 360
     if (direction not in (0, 90, 180, 270)
             or tuple(payload.get('grid_angles', (90, 0, 0))) != (90, 0, 0)):
         return None
     axis = 0 if direction in (90, 270) else 1
-    midpoint = scene_origin[axis] + (offset if direction < 180 else -offset)
+    return axis, 1 if direction < 180 else -1
+
+
+def _disk_slab(payload, scene_origin, section):
+    """Intersect axis-aligned boxes with a cardinal vertical slab in world metres."""
+    azimuth, offset, width = section
+    normal = _disk_axis(payload, azimuth)
+    if normal is None:
+        return None
+    axis, sign = normal
+    midpoint = scene_origin[axis] + sign * offset
     centres = np.asarray(payload['xyz'], dtype=float)[:, axis]
     half = np.asarray(payload['sizes'], dtype=float)[:, axis] * .5
     left = np.maximum(centres - half, midpoint - width/2)
@@ -364,6 +372,19 @@ class DiskWorkspaceOverlay:
         renderer.RemoveActor2D(self.note)
         renderer.RemoveActor(self.selection_actor)
         renderer.RemoveActor(self.ruler_actor)
+
+    def central_section_offset(self, azimuth):
+        """Snap to a sampled centre even when a thin mid-plane falls in a gap."""
+        normal = _disk_axis(self.payload, azimuth)
+        if normal is None:
+            return None
+        axis, sign = normal
+        # Always use the original snapshot, including when hidden or in motion.
+        centres = np.asarray(self.payload['xyz'], dtype=float)[:, axis]
+        half = np.asarray(self.payload['sizes'], dtype=float)[:, axis] * .5
+        middle = ((centres - half).min() + (centres + half).max()) * .5
+        row = np.argmin(np.abs(centres - middle))
+        return float(sign * (centres[row] - self.scene_origin[axis]))
 
     def set_section(self, section):
         """Cache clipped geometry once per section, never per camera event."""

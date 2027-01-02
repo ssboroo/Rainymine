@@ -226,6 +226,10 @@ CATALOG.update(dict(line.split('|',1) for line in '''Хадгалаагүй тө
 Дискэн өөрчлөлт буцаах|Undo disk change
 Дискэн өөрчлөлт сэргээх|Redo disk change
 Дискэн блок 3D харах…|Disk block 3D preview…
+Түүврийн төвөөр огтлох|Section near disk sample centre
+Эхлээд үндсэн 3D-д дискэн түүвэр харуулна уу.|Show a disk snapshot in the main 3D view first.
+Тасалж харах болон clipping box горимыг унтраана уу.|Disable cutaway and the clipping box first.
+Эргээгүй тор болон 0°, 90°, 180°, 270° чиглэл шаардлагатай.|Use an unrotated grid and an azimuth of 0°, 90°, 180° or 270°.
 Үндсэн 3D-д дискэн блок харуулах…|Show disk blocks in main 3D…
 Үндсэн 3D-д дискэн блок сонгох|Inspect disk blocks in main 3D
 Дискэн блокийн төв хооронд хэмжих|Measure disk block centres

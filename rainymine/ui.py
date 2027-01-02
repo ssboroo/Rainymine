@@ -5,7 +5,7 @@ import io
 import math
 import sys
 import sqlite3
-from PySide6.QtCore import Qt, QTimer, QStandardPaths
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QStandardPaths
 from PySide6.QtGui import QAction, QKeySequence, QIcon, QColor
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QHBoxLayout,QVBoxLayout,
     QLabel,QPushButton,QFileDialog,QMessageBox,QDockWidget,QTreeWidget,QTreeWidgetItem,
@@ -18,6 +18,7 @@ import vtk
 from .core import (Project,Collar,demo,read_collars,read_surveys,read_assays,read_surface,
     load_project,save_project,export_trajectories,composite_assays,write_records,atomic_write,Trajectory)
 from .scene import Scene
+from .viewing import SECTION_OFFSET_LIMIT, validate_section
 from . import __version__
 
 STYLE='''
@@ -105,9 +106,12 @@ class Window(QMainWindow):
         right=QDockWidget('ОГТЛОЛЫН ТОХИРГОО',self);right.setMinimumWidth(220);rp=QWidget();form=QFormLayout(rp)
         self.slab=QCheckBox('Босоо зүсэлтийн шүүлтүүр');form.addRow(self.slab)
         self.angle=QDoubleSpinBox();self.angle.setRange(0,359.9);self.angle.setSuffix('°');self.angle.setSingleStep(5)
-        self.offset=QDoubleSpinBox();self.offset.setRange(-100000,100000);self.offset.setSuffix(' м');self.offset.setSingleStep(10)
+        self.offset=QDoubleSpinBox();self.offset.setRange(-SECTION_OFFSET_LIMIT, SECTION_OFFSET_LIMIT);self.offset.setSuffix(' м');self.offset.setSingleStep(10)
         self.width=QDoubleSpinBox();self.width.setRange(.1,200000);self.width.setValue(100);self.width.setSuffix(' м');self.width.setSingleStep(10)
         form.addRow('Нормалын азимут',self.angle);form.addRow('Төвөөс шилжилт',self.offset);form.addRow('Зүсэлтийн зузаан',self.width)
+        self.disk_section_button = QPushButton('Түүврийн төвөөр огтлох')
+        self.disk_section_button.clicked.connect(lambda: self.guard(self.focus_disk_section))
+        form.addRow(self.disk_section_button)
         note=QLabel('Шилжилт нь төслийн 3D эхээс хэмжигдэнэ. Нормал: хойноос цагийн зүүний дагуу. Сорьцгүй хэсэг саарал.');note.setWordWrap(True);note.setObjectName('muted');form.addRow(note)
         self.origin_label=QLabel();self.origin_label.setWordWrap(True);form.addRow(self.origin_label)
         for spin in (self.angle,self.offset,self.width):spin.valueChanged.connect(self.update_section)
@@ -153,6 +157,26 @@ class Window(QMainWindow):
         h=next(h for h in self.project.collars if h.hole_id==name);end=self.scene.paths[name].at(h.depth)
         self.info.setText(f'{h.hole_id}\nГүн: {h.depth:.2f} м\nАмсар Z: {h.z:.2f} м\nМөргөцөг Z: {end[2]:.2f} м\nСорьц: {sum(a.hole_id==name for a in self.project.assays)}\nЗамнал: '+('Minimum curvature' if any(s.hole_id==name for s in self.project.surveys) else 'Шулуун'))
         self.scene.select(name)
+    def focus_disk_section(self):
+        from .i18n import tr
+        from .render_controls import options
+        layer = self.scene.disk_overlay
+        if layer is None:
+            raise ValueError(tr('Эхлээд үндсэн 3D-д дискэн түүвэр харуулна уу.'))
+        if self.scene.cutaway or options(self.project.workspace)['clip_bounds'] is not None:
+            raise ValueError(tr('Тасалж харах болон clipping box горимыг унтраана уу.'))
+        azimuth = self.angle.value()
+        offset = layer.central_section_offset(azimuth)
+        if offset is None:
+            raise ValueError(tr('Эргээгүй тор болон 0°, 90°, 180°, 270° чиглэл шаардлагатай.'))
+        validate_section((azimuth, offset, self.width.value()))
+        # Apply once so neither viewport clips at a stale intermediate offset.
+        with QSignalBlocker(self.offset), QSignalBlocker(self.slab):
+            self.offset.setValue(offset)
+            self.slab.setChecked(True)
+        self.update_section()
+        self.scene.view('east' if azimuth in (90, 270) else 'north')
+
     def update_section(self,*args):
         if hasattr(self,'scene'):
             self.scene.set_section((self.angle.value(),self.offset.value(),self.width.value()) if self.slab.isChecked() else None)
